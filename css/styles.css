@@ -440,7 +440,7 @@ button {
 .hero__photo {
   width: 100%;
   height: auto;
-  aspect-ratio: 1152 / 1080;
+  aspect-ratio: 736 / 690;
   object-fit: cover;
 }
 
