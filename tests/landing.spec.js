@@ -1,0 +1,481 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const { test, expect } = require('@playwright/test');
+
+const ROOT = path.resolve(__dirname, '..');
+const INDEX_FILE_URL = pathToFileURL(path.join(ROOT, 'index.html')).href;
+
+const EXPECTED = {
+  title: 'Стамбул — шаурма в Адыгейске',
+  phoneDisplay: '+7 964 464-00-86',
+  phoneHref: 'tel:+79644640086',
+  address: 'Республика Адыгея, Адыгейск, проспект Ленина',
+  hours: 'пн–пт 10:00–22:00, сб–вс выходной',
+};
+
+/**
+ * Собирает всё, что гость не должен видеть при загрузке страницы:
+ * ошибки консоли, исключения, проваленные запросы и ответы 4xx/5xx.
+ */
+function watchPage(page) {
+  const issues = { consoleErrors: [], failedRequests: [], requests: [] };
+
+  page.on('console', (message) => {
+    if (message.type() === 'error') issues.consoleErrors.push(message.text());
+  });
+  page.on('pageerror', (error) => {
+    issues.consoleErrors.push(String(error && error.stack ? error.stack : error));
+  });
+  page.on('requestfailed', (request) => {
+    const failure = request.failure();
+    issues.failedRequests.push(
+      `${request.method()} ${request.url()} — ${failure ? failure.errorText : 'failed'}`,
+    );
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) {
+      issues.failedRequests.push(`${response.status()} ${response.url()}`);
+    }
+  });
+  page.on('request', (request) => {
+    issues.requests.push(request.url());
+  });
+
+  return issues;
+}
+
+async function waitForFonts(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+}
+
+async function checkHorizontalOverflow(page) {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(metrics.scrollWidth, `горизонтальная прокрутка: ${JSON.stringify(metrics)}`).toBeLessThanOrEqual(
+    metrics.clientWidth + 1,
+  );
+}
+
+async function openHome(page) {
+  const issues = watchPage(page);
+  await page.goto('/');
+  await page.waitForLoadState('load');
+  await waitForFonts(page);
+  return issues;
+}
+
+test.describe('Загрузка и каркас страницы', () => {
+  test('открывается без ошибок, внешних запросов и горизонтальной прокрутки', async ({ page }) => {
+    const issues = await openHome(page);
+
+    await expect(page).toHaveTitle(EXPECTED.title);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+
+    const description = page.locator('meta[name="description"]');
+    await expect(description).toHaveCount(1);
+    const descriptionContent = await description.getAttribute('content');
+    expect(descriptionContent).toBeTruthy();
+    expect(descriptionContent.length).toBeGreaterThan(40);
+    expect(descriptionContent).toMatch(/[А-Яа-яЁё]/);
+
+    const headings = page.locator('h1');
+    await expect(headings).toHaveCount(1);
+    await expect(headings.first()).toBeVisible();
+    const h1Text = (await headings.first().innerText()).trim();
+    expect(h1Text.length).toBeGreaterThan(0);
+
+    await checkHorizontalOverflow(page);
+
+    const images = await page.locator('img').evaluateAll((elements) =>
+      elements.map((element) => ({
+        src: element.getAttribute('src'),
+        alt: element.getAttribute('alt'),
+        width: element.getAttribute('width'),
+        height: element.getAttribute('height'),
+        naturalWidth: element.naturalWidth,
+        naturalHeight: element.naturalHeight,
+        complete: element.complete,
+      })),
+    );
+    expect(images.length).toBeGreaterThan(0);
+    for (const image of images) {
+      expect(image.src, 'у изображения должен быть локальный src').toBeTruthy();
+      expect(image.src).not.toMatch(/^https?:\/\//);
+      expect(image.alt, `alt у ${image.src}`).toBeTruthy();
+      expect(image.alt.trim().length, `alt у ${image.src}`).toBeGreaterThan(2);
+      expect(image.alt, `alt у ${image.src} должен быть на русском`).toMatch(/[А-Яа-яЁё]/);
+      expect(image.complete, `изображение ${image.src} не догрузилось`).toBe(true);
+      expect(image.naturalWidth, `изображение ${image.src} не загрузилось`).toBeGreaterThan(0);
+      if (image.width !== null || image.height !== null) {
+        expect(Number(image.width), `width у ${image.src}`).toBeGreaterThan(0);
+        expect(Number(image.height), `height у ${image.src}`).toBeGreaterThan(0);
+      }
+    }
+
+    const fontState = await page.evaluate(() => ({
+      status: document.fonts.status,
+      oswald: document.fonts.check('700 48px Oswald'),
+      caveat: document.fonts.check('600 32px Caveat'),
+      manrope: document.fonts.check('400 16px Manrope'),
+    }));
+    expect(fontState).toEqual({ status: 'loaded', oswald: true, caveat: true, manrope: true });
+
+    const origin = new URL(page.url()).origin;
+    for (const url of issues.requests) {
+      expect(url.startsWith(origin), `внешний запрос: ${url}`).toBe(true);
+    }
+    expect(issues.consoleErrors, 'ошибки в консоли').toEqual([]);
+    expect(issues.failedRequests, 'проваленные запросы').toEqual([]);
+  });
+
+  test('подключены метатеги, favicon и Open Graph/Twitter', async ({ page }) => {
+    await openHome(page);
+
+    const meta = await page.evaluate(() => {
+      const read = (selector) => {
+        const element = document.querySelector(selector);
+        return element ? element.getAttribute(element.tagName === 'LINK' ? 'href' : 'content') : null;
+      };
+      return {
+        description: read('meta[name="description"]'),
+        iconHref: read('link[rel~="icon"]'),
+        ogTitle: read('meta[property="og:title"]'),
+        ogDescription: read('meta[property="og:description"]'),
+        ogType: read('meta[property="og:type"]'),
+        ogImage: read('meta[property="og:image"]'),
+        twitterCard: read('meta[name="twitter:card"]'),
+        twitterTitle: read('meta[name="twitter:title"]'),
+        twitterDescription: read('meta[name="twitter:description"]'),
+        twitterImage: read('meta[name="twitter:image"]'),
+      };
+    });
+
+    expect(meta.description).toBeTruthy();
+    expect(meta.iconHref).toBeTruthy();
+    expect(meta.iconHref).not.toMatch(/^https?:\/\//);
+    expect(meta.ogTitle).toBe(EXPECTED.title);
+    expect(meta.ogDescription).toBeTruthy();
+    expect(meta.ogType).toBe('website');
+    expect(meta.ogImage).toBeTruthy();
+    expect(meta.ogImage).not.toMatch(/^https?:\/\//);
+    expect(meta.twitterCard).toBe('summary_large_image');
+    expect(meta.twitterTitle).toBe(EXPECTED.title);
+    expect(meta.twitterDescription).toBeTruthy();
+    expect(meta.twitterImage).toBeTruthy();
+    expect(meta.twitterImage).not.toMatch(/^https?:\/\//);
+
+    for (const asset of [meta.iconHref, meta.ogImage]) {
+      const assetUrl = new URL(asset, page.url()).href;
+      const response = await page.request.get(assetUrl);
+      expect(response.ok(), `локальный ассет не найден: ${asset}`).toBe(true);
+      const contentType = response.headers()['content-type'] || '';
+      if (asset === meta.iconHref) {
+        expect(contentType).toMatch(/svg|icon/);
+      } else {
+        expect(contentType).toMatch(/^image\//);
+      }
+    }
+  });
+
+  test('на странице нет ссылок на соцсети', async ({ page }) => {
+    await openHome(page);
+
+    const links = await page.locator('a[href]').evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute('href')),
+    );
+    const socialPattern =
+      /(vk\.com|vk\.ru|instagram\.com|facebook\.com|ok\.ru|tiktok\.com|youtube\.com|twitter\.com|x\.com)/i;
+    for (const href of links) {
+      expect(href, 'ссылка на соцсеть').not.toMatch(socialPattern);
+    }
+  });
+
+  test('открывается напрямую с диска (file://)', async ({ page }) => {
+    const issues = watchPage(page);
+    await page.goto(INDEX_FILE_URL);
+    await page.waitForLoadState('load');
+    await waitForFonts(page);
+
+    await expect(page).toHaveTitle(EXPECTED.title);
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('h1')).toBeVisible();
+
+    const heroImage = page.locator('img[data-hero-image]');
+    await expect(heroImage).toBeVisible();
+    expect(
+      await heroImage.evaluate((image) => image.complete && image.naturalWidth > 0),
+      'hero-фото не загрузилось с диска',
+    ).toBe(true);
+
+    const phone = page.locator('footer a[href^="tel:"]');
+    await expect(phone).toHaveText(EXPECTED.phoneDisplay);
+    await expect(phone).toHaveAttribute('href', EXPECTED.phoneHref);
+    await expect(page.locator('footer')).toContainText(EXPECTED.address);
+    await expect(page.locator('footer')).toContainText(EXPECTED.hours);
+
+    const fontState = await page.evaluate(() => ({
+      oswald: document.fonts.check('700 48px Oswald'),
+      caveat: document.fonts.check('600 32px Caveat'),
+      manrope: document.fonts.check('400 16px Manrope'),
+    }));
+    expect(fontState).toEqual({ oswald: true, caveat: true, manrope: true });
+
+    for (const url of issues.requests) {
+      expect(url.startsWith('file://'), `страница с диска не должна обращаться в сеть: ${url}`).toBe(true);
+    }
+
+    await checkHorizontalOverflow(page);
+    expect(issues.consoleErrors, 'ошибки в консоли').toEqual([]);
+    expect(issues.failedRequests, 'проваленные запросы').toEqual([]);
+  });
+});
+
+test.describe('Шапка и навигация', () => {
+  test('шапка липкая, с текстовой SVG-маркой «СТАМБУЛ» и якорем «Контакты»', async ({ page }) => {
+    await openHome(page);
+
+    const header = page.locator('body > header');
+    await expect(header).toBeVisible();
+    expect(await header.evaluate((element) => getComputedStyle(element).position)).toBe('sticky');
+
+    const logo = header.locator('svg').first();
+    await expect(logo).toBeVisible();
+    const logoText = (await logo.textContent()).replace(/\s+/g, ' ').trim();
+    expect(logoText).toContain('СТАМБУЛ');
+
+    const contactsLink = header.locator('a[href="#contacts"]');
+    await expect(contactsLink).toHaveCount(1);
+    await expect(contactsLink).toHaveText('Контакты');
+
+    const viewportWidth = page.viewportSize().width;
+    if (viewportWidth <= 768) {
+      await expect(page.locator('header button[aria-controls]')).toBeVisible();
+      await expect(contactsLink).toBeHidden();
+    } else {
+      await expect(page.locator('header button[aria-controls]')).toBeHidden();
+      await expect(contactsLink).toBeVisible();
+    }
+
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const headerBox = await header.boundingBox();
+    expect(headerBox, 'шапка должна оставаться видимой после прокрутки').not.toBeNull();
+    expect(Math.abs(headerBox.y)).toBeLessThanOrEqual(1);
+  });
+
+  test('переход по якорю «Контакты» показывает футер', async ({ page }) => {
+    await openHome(page);
+
+    const footer = page.locator('#contacts');
+    await expect(footer).toBeVisible();
+    expect(await footer.evaluate((element) => element.tagName)).toBe('FOOTER');
+
+    const viewportWidth = page.viewportSize().width;
+    const header = page.locator('body > header');
+    if (viewportWidth <= 768) {
+      const toggle = header.locator('button[aria-controls]');
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    }
+
+    await header.locator('a[href="#contacts"]').click();
+
+    await expect
+      .poll(
+        async () =>
+          footer.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            return rect.top < window.innerHeight && rect.bottom > 0;
+          }),
+        { message: 'футер должен оказаться в зоне видимости после перехода по якорю' },
+      )
+      .toBe(true);
+
+    const positions = await page.evaluate(() => {
+      const headerRect = document.querySelector('body > header').getBoundingClientRect();
+      const footerRect = document.querySelector('#contacts').getBoundingClientRect();
+      return { headerBottom: headerRect.bottom, footerTop: footerRect.top };
+    });
+    expect(positions.footerTop).toBeGreaterThanOrEqual(positions.headerBottom - 1);
+  });
+
+  test('на мобильной ширине меню открывается и закрывается кнопкой', async ({ page }) => {
+    const viewportWidth = page.viewportSize().width;
+    test.skip(viewportWidth > 768, 'поведение бургер-меню проверяется на ширине 360 px');
+
+    await openHome(page);
+
+    const header = page.locator('body > header');
+    const toggle = header.locator('button[aria-controls]');
+    const contactsLink = header.locator('a[href="#contacts"]');
+    const navId = await toggle.getAttribute('aria-controls');
+    expect(navId).toBeTruthy();
+    const nav = header.locator(`#${navId}`);
+
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(contactsLink).toBeHidden();
+    const labelClosed = await toggle.getAttribute('aria-label');
+    expect(labelClosed).toMatch(/меню/i);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(contactsLink).toBeVisible();
+    await expect(nav).toBeVisible();
+    await checkHorizontalOverflow(page);
+    const labelOpened = await toggle.getAttribute('aria-label');
+    expect(labelOpened).toMatch(/меню/i);
+    expect(labelOpened).not.toBe(labelClosed);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(contactsLink).toBeHidden();
+
+    await toggle.click();
+    await expect(contactsLink).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(contactsLink).toBeHidden();
+    await expect(toggle).toBeFocused();
+  });
+});
+
+test.describe('Hero, преимущества и футер', () => {
+  test('hero показывает заголовок, подводку, фото шаурмы и печать', async ({ page }) => {
+    await openHome(page);
+
+    const hero = page.locator('main section').first();
+    await expect(hero).toBeVisible();
+    await expect(hero.locator('h1')).toBeVisible();
+    await expect(hero.locator('h1')).toHaveCount(1);
+
+    const heroText = await hero.innerText();
+    expect(heroText).toMatch(/шаурм/i);
+    expect(heroText.length).toBeGreaterThan(80);
+
+    const heroImage = hero.locator('img[data-hero-image]');
+    await expect(heroImage).toBeVisible();
+    const imageInfo = await heroImage.evaluate((image) => ({
+      alt: image.getAttribute('alt'),
+      width: image.getAttribute('width'),
+      height: image.getAttribute('height'),
+      naturalWidth: image.naturalWidth,
+      naturalHeight: image.naturalHeight,
+      complete: image.complete,
+    }));
+    expect(imageInfo.complete).toBe(true);
+    expect(imageInfo.naturalWidth).toBeGreaterThanOrEqual(600);
+    expect(imageInfo.naturalHeight).toBeGreaterThanOrEqual(600);
+    expect(Number(imageInfo.width)).toBe(imageInfo.naturalWidth);
+    expect(Number(imageInfo.height)).toBe(imageInfo.naturalHeight);
+    expect(imageInfo.alt).toMatch(/[А-Яа-яЁё]/);
+
+    const stamp = hero.locator('[data-stamp]');
+    await expect(stamp).toBeVisible();
+    const stampBox = await stamp.boundingBox();
+    expect(stampBox.width).toBeGreaterThan(80);
+    expect(stampBox.height).toBeGreaterThan(80);
+  });
+
+  test('полоса из четырёх преимуществ с иконками отображается', async ({ page }) => {
+    await openHome(page);
+
+    const section = page.getByRole('region', { name: 'Преимущества' });
+    await expect(section).toBeVisible();
+
+    const items = section.locator('li');
+    await expect(items).toHaveCount(4);
+    for (let index = 0; index < 4; index += 1) {
+      await expect(items.nth(index)).toBeVisible();
+      const icon = items.nth(index).locator('svg');
+      await expect(icon).toHaveCount(1);
+      await expect(icon).toBeVisible();
+      const iconBox = await icon.boundingBox();
+      expect(iconBox.width).toBeGreaterThanOrEqual(24);
+      expect(iconBox.height).toBeGreaterThanOrEqual(24);
+    }
+
+    const text = (await section.innerText()).replace(/\s+/g, ' ');
+    expect(text).toMatch(/6 видов шаурмы/i);
+    expect(text).toMatch(/Два размера/i);
+    expect(text).toMatch(/Добавки на выбор/i);
+    expect(text).toMatch(/Заказ без звонка/i);
+    expect(text).toMatch(/мессенджер/i);
+  });
+
+  test('футер показывает часы, адрес и кликабельный телефон', async ({ page }) => {
+    await openHome(page);
+
+    const footer = page.locator('footer#contacts');
+    await expect(footer).toBeVisible();
+    await expect(footer).toContainText(EXPECTED.hours);
+    await expect(footer).toContainText(EXPECTED.address);
+
+    const phone = footer.locator('a[href^="tel:"]');
+    await expect(phone).toHaveCount(1);
+    await expect(phone).toHaveText(EXPECTED.phoneDisplay);
+    await expect(phone).toHaveAttribute('href', EXPECTED.phoneHref);
+
+    const footerText = (await footer.innerText()).replace(/\s+/g, ' ');
+    expect(footerText).toContain('Стамбул');
+  });
+});
+
+test.describe('Конфигурация заведения', () => {
+  test('телефон, адрес и часы берутся из одного конфигурационного блока', async ({ page }) => {
+    const customConfig = {
+      name: 'Стамбул',
+      phone: '+7 900 000-00-00',
+      whatsapp: '79000000000',
+      telegramUsername: '',
+      address: 'Тестовый адрес, 1',
+      hours: 'ежедневно 09:00–21:00',
+    };
+
+    await page.route('**/js/config.js', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/javascript; charset=utf-8',
+        body: `window.STAMBUL_CONFIG = ${JSON.stringify(customConfig)};`,
+      }),
+    );
+
+    const issues = watchPage(page);
+    await page.goto('/');
+    await page.waitForLoadState('load');
+
+    const footer = page.locator('footer#contacts');
+    await expect(footer).toContainText(customConfig.phone);
+    await expect(footer).toContainText(customConfig.address);
+    await expect(footer).toContainText(customConfig.hours);
+
+    const phone = footer.locator('a[href^="tel:"]');
+    await expect(phone).toHaveText(customConfig.phone);
+    await expect(phone).toHaveAttribute('href', 'tel:+79000000000');
+    await expect(footer).not.toContainText(EXPECTED.phoneDisplay);
+    await expect(footer).not.toContainText(EXPECTED.address);
+    await expect(footer).not.toContainText(EXPECTED.hours);
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('в конфигурации есть пустой @username Telegram с комментарием на русском', async () => {
+    const configSource = fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8');
+
+    expect(configSource).toMatch(/telegramUsername\s*:\s*(''|"")/);
+    expect(configSource).toMatch(/\/\/[^\n]*[А-Яа-яЁё][^\n]*/);
+    expect(configSource).toMatch(/комментар|укажите|впишите|username/i);
+    expect(configSource).toMatch(/phone\s*:/);
+    expect(configSource).toMatch(/whatsapp\s*:/);
+    expect(configSource).toMatch(/address\s*:/);
+    expect(configSource).toMatch(/hours\s*:/);
+  });
+});

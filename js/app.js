@@ -1,0 +1,85 @@
+'use strict';
+
+(function () {
+  const config = window.STAMBUL_CONFIG || {};
+
+  function normalizePhone(value) {
+    const text = String(value || '').trim();
+    const digits = text.replace(/\D/g, '');
+    if (!digits) return '';
+    return text.startsWith('+') ? `+${digits}` : digits;
+  }
+
+  function applyConfig() {
+    const values = {
+      name: config.name || '',
+      phone: config.phone || '',
+      address: config.address || '',
+      hours: config.hours || '',
+    };
+
+    document.querySelectorAll('[data-config]').forEach((element) => {
+      const key = element.getAttribute('data-config');
+
+      if (key === 'phoneLink') {
+        const normalized = normalizePhone(values.phone);
+        element.setAttribute('href', normalized ? `tel:${normalized}` : '#contacts');
+        return;
+      }
+
+      if (Object.prototype.hasOwnProperty.call(values, key)) {
+        element.textContent = values[key];
+      }
+    });
+
+    document.querySelectorAll('[data-year]').forEach((element) => {
+      element.textContent = String(new Date().getFullYear());
+    });
+  }
+
+  function initNav() {
+    const toggle = document.querySelector('[data-nav-toggle]');
+    const nav = toggle ? document.getElementById(toggle.getAttribute('aria-controls')) : null;
+    if (!toggle || !nav) return;
+
+    const desktopQuery = window.matchMedia('(min-width: 769px)');
+
+    function isOpen() {
+      return toggle.getAttribute('aria-expanded') === 'true';
+    }
+
+    function setOpen(open) {
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? 'Закрыть меню' : 'Открыть меню');
+      nav.classList.toggle('is-open', open);
+    }
+
+    toggle.addEventListener('click', () => {
+      setOpen(!isOpen());
+    });
+
+    nav.addEventListener('click', (event) => {
+      if (event.target.closest('a')) setOpen(false);
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && isOpen()) {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+
+    document.addEventListener('click', (event) => {
+      if (isOpen() && event.target instanceof Element && !event.target.closest('.site-header')) {
+        setOpen(false);
+      }
+    });
+
+    desktopQuery.addEventListener('change', (event) => {
+      if (event.matches) setOpen(false);
+    });
+  }
+
+  applyConfig();
+  initNav();
+})();
