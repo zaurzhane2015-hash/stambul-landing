@@ -1,0 +1,12 @@
+{
+  "name": "stambul-landing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Landing page for Stambul shawarma shop (Adygeysk)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}
