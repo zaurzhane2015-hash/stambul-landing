@@ -53,6 +53,14 @@ async function waitForFonts(page) {
   });
 }
 
+async function readFontState(page) {
+  return page.evaluate(() => ({
+    oswald: document.fonts.check('700 48px Oswald'),
+    caveat: document.fonts.check('600 32px Caveat'),
+    manrope: document.fonts.check('400 16px Manrope'),
+  }));
+}
+
 async function checkHorizontalOverflow(page) {
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -120,13 +128,8 @@ test.describe('Загрузка и каркас страницы', () => {
       }
     }
 
-    const fontState = await page.evaluate(() => ({
-      status: document.fonts.status,
-      oswald: document.fonts.check('700 48px Oswald'),
-      caveat: document.fonts.check('600 32px Caveat'),
-      manrope: document.fonts.check('400 16px Manrope'),
-    }));
-    expect(fontState).toEqual({ status: 'loaded', oswald: true, caveat: true, manrope: true });
+    expect(await page.evaluate(() => document.fonts.status)).toBe('loaded');
+    expect(await readFontState(page)).toEqual({ oswald: true, caveat: true, manrope: true });
 
     const origin = new URL(page.url()).origin;
     for (const url of issues.requests) {
@@ -221,12 +224,7 @@ test.describe('Загрузка и каркас страницы', () => {
     await expect(page.locator('footer')).toContainText(EXPECTED.address);
     await expect(page.locator('footer')).toContainText(EXPECTED.hours);
 
-    const fontState = await page.evaluate(() => ({
-      oswald: document.fonts.check('700 48px Oswald'),
-      caveat: document.fonts.check('600 32px Caveat'),
-      manrope: document.fonts.check('400 16px Manrope'),
-    }));
-    expect(fontState).toEqual({ oswald: true, caveat: true, manrope: true });
+    expect(await readFontState(page)).toEqual({ oswald: true, caveat: true, manrope: true });
 
     for (const url of issues.requests) {
       expect(url.startsWith('file://'), `страница с диска не должна обращаться в сеть: ${url}`).toBe(true);
@@ -429,15 +427,16 @@ test.describe('Hero, преимущества и футер', () => {
 });
 
 test.describe('Конфигурация заведения', () => {
-  test('телефон, адрес и часы берутся из одного конфигурационного блока', async ({ page }) => {
+  test('название, телефон, адрес и часы берутся из одного конфигурационного блока', async ({ page }) => {
     const customConfig = {
-      name: 'Стамбул',
+      name: 'Босфор',
       phone: '+7 900 000-00-00',
       whatsapp: '79000000000',
       telegramUsername: '',
       address: 'Тестовый адрес, 1',
       hours: 'ежедневно 09:00–21:00',
     };
+    const customTitle = `${customConfig.name} — шаурма в Адыгейске`;
 
     await page.route('**/js/config.js', (route) =>
       route.fulfill({
@@ -447,9 +446,7 @@ test.describe('Конфигурация заведения', () => {
       }),
     );
 
-    const issues = watchPage(page);
-    await page.goto('/');
-    await page.waitForLoadState('load');
+    const issues = await openHome(page);
 
     const footer = page.locator('footer#contacts');
     await expect(footer).toContainText(customConfig.phone);
@@ -462,6 +459,48 @@ test.describe('Конфигурация заведения', () => {
     await expect(footer).not.toContainText(EXPECTED.phoneDisplay);
     await expect(footer).not.toContainText(EXPECTED.address);
     await expect(footer).not.toContainText(EXPECTED.hours);
+
+    await expect(page).toHaveTitle(customTitle);
+
+    const meta = await page.evaluate(() => ({
+      description: document.querySelector('meta[name="description"]').content,
+      ogTitle: document.querySelector('meta[property="og:title"]').content,
+      ogDescription: document.querySelector('meta[property="og:description"]').content,
+      ogSiteName: document.querySelector('meta[property="og:site_name"]').content,
+      twitterTitle: document.querySelector('meta[name="twitter:title"]').content,
+      twitterDescription: document.querySelector('meta[name="twitter:description"]').content,
+    }));
+    expect(meta.ogTitle).toBe(customTitle);
+    expect(meta.twitterTitle).toBe(customTitle);
+    expect(meta.ogSiteName).toBe(customConfig.name);
+    for (const value of [meta.description, meta.ogDescription, meta.twitterDescription]) {
+      expect(value).toContain(`«${customConfig.name}»`);
+      expect(value).not.toContain('Стамбул');
+    }
+
+    const nameSlots = await page.locator('[data-config="name"]').evaluateAll((elements) =>
+      elements.map((element) => ({
+        text: element.textContent,
+        uppercase: element.hasAttribute('data-config-uppercase'),
+      })),
+    );
+    expect(nameSlots.length).toBeGreaterThanOrEqual(5);
+    for (const slot of nameSlots) {
+      expect(slot.text).toBe(slot.uppercase ? customConfig.name.toLocaleUpperCase('ru-RU') : customConfig.name);
+    }
+
+    const bodyText = await page.locator('body').innerText();
+    expect(bodyText).toContain('БОСФОР');
+    expect(bodyText).toContain('Босфор');
+    expect(bodyText).not.toMatch(/стамбул/i);
+
+    const logoLabels = await page.locator('.logo').evaluateAll((links) =>
+      links.map((link) => link.getAttribute('aria-label')),
+    );
+    expect(logoLabels).toEqual([
+      `${customConfig.name} — в начало страницы`,
+      `${customConfig.name} — в начало страницы`,
+    ]);
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);

@@ -10,6 +10,31 @@
     return text.startsWith('+') ? `+${digits}` : digits;
   }
 
+  function applyMeta(name) {
+    if (!name) return;
+
+    const title = `${name} — шаурма в Адыгейске`;
+    const description = `Шаурмечная «${name}» в Адыгейске: шаурма, гиро, данар, сендвичи, снеки и напитки. Заказ без звонка через мессенджер.`;
+
+    document.title = title;
+
+    [
+      ['meta[name="description"]', description],
+      ['meta[property="og:description"]', description],
+      ['meta[name="twitter:description"]', description],
+      ['meta[property="og:title"]', title],
+      ['meta[name="twitter:title"]', title],
+      ['meta[property="og:site_name"]', name],
+    ].forEach(([selector, content]) => {
+      const element = document.querySelector(selector);
+      if (element) element.setAttribute('content', content);
+    });
+
+    document.querySelectorAll('.logo').forEach((logo) => {
+      logo.setAttribute('aria-label', `${name} — в начало страницы`);
+    });
+  }
+
   function applyConfig() {
     const values = {
       name: config.name || '',
@@ -17,6 +42,8 @@
       address: config.address || '',
       hours: config.hours || '',
     };
+
+    applyMeta(values.name);
 
     document.querySelectorAll('[data-config]').forEach((element) => {
       const key = element.getAttribute('data-config');
@@ -27,9 +54,12 @@
         return;
       }
 
-      if (Object.prototype.hasOwnProperty.call(values, key)) {
-        element.textContent = values[key];
-      }
+      if (!Object.prototype.hasOwnProperty.call(values, key)) return;
+
+      const value = values[key];
+      element.textContent = element.hasAttribute('data-config-uppercase')
+        ? value.toLocaleUpperCase('ru-RU')
+        : value;
     });
 
     document.querySelectorAll('[data-year]').forEach((element) => {

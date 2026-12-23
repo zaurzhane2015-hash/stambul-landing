@@ -79,13 +79,15 @@
   --bg: #0b0b0c;
   --bg-elevated: #101012;
   --bg-footer: #070708;
+  --ink: #0b0b0c;
   --text: #f7f4ec;
   --muted: #c8c3b8;
   --muted-2: #a6a197;
   --yellow: #f6c025;
+  --yellow-rgb: 246, 192, 37;
   --yellow-soft: #ffd457;
   --line: rgba(255, 255, 255, 0.1);
-  --line-yellow: rgba(246, 192, 37, 0.32);
+  --line-yellow: rgba(var(--yellow-rgb), 0.32);
   --font-display: 'Oswald', 'Arial Narrow', 'Roboto Condensed', Impact, sans-serif;
   --font-script: 'Caveat', 'Segoe Script', cursive;
   --font-body: 'Manrope', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
@@ -93,7 +95,7 @@
   --gutter: 20px;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 769px) {
   :root {
     --header-h: 76px;
     --gutter: 32px;
@@ -139,7 +141,7 @@ button {
 
 ::selection {
   background: var(--yellow);
-  color: #0b0b0c;
+  color: var(--ink);
 }
 
 :focus-visible {
@@ -175,7 +177,7 @@ button {
   padding: 10px 16px;
   border-radius: 10px;
   background: var(--yellow);
-  color: #0b0b0c;
+  color: var(--ink);
   font-weight: 700;
   text-decoration: none;
   transform: translateY(-150%);
@@ -273,7 +275,7 @@ button {
 
 .nav-toggle:hover {
   border-color: var(--yellow);
-  background: rgba(246, 192, 37, 0.08);
+  background: rgba(var(--yellow-rgb), 0.08);
 }
 
 .nav-toggle__bar {
@@ -311,7 +313,7 @@ button {
     left: 0;
     display: none;
     padding: 10px var(--gutter) 16px;
-    background: #0e0e10;
+    background: var(--bg-elevated);
     border-bottom: 1px solid var(--line-yellow);
     box-shadow: 0 24px 40px rgba(0, 0, 0, 0.55);
   }
@@ -333,7 +335,7 @@ button {
   }
 
   .site-nav__link:hover {
-    background: rgba(246, 192, 37, 0.08);
+    background: rgba(var(--yellow-rgb), 0.08);
   }
 }
 
@@ -344,8 +346,8 @@ button {
   overflow: hidden;
   padding: clamp(38px, 5.5vw, 68px) 0 clamp(52px, 6vw, 80px);
   background:
-    radial-gradient(ellipse 55% 72% at 82% 46%, rgba(246, 192, 37, 0.16), transparent 64%),
-    linear-gradient(180deg, #0b0b0c 0%, #0c0c0e 100%);
+    radial-gradient(ellipse 55% 72% at 82% 46%, rgba(var(--yellow-rgb), 0.16), transparent 64%),
+    linear-gradient(180deg, var(--bg) 0%, #0c0c0e 100%);
 }
 
 .hero__inner {
@@ -420,7 +422,7 @@ button {
   position: absolute;
   inset: 6% -2% 4% 2%;
   z-index: -1;
-  background: radial-gradient(circle at 54% 46%, rgba(246, 192, 37, 0.26), rgba(246, 192, 37, 0) 62%);
+  background: radial-gradient(circle at 54% 46%, rgba(var(--yellow-rgb), 0.26), rgba(var(--yellow-rgb), 0) 62%);
   filter: blur(8px);
   pointer-events: none;
 }
@@ -431,7 +433,7 @@ button {
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 32px;
-  background: #101012;
+  background: var(--bg-elevated);
   box-shadow: 0 30px 70px rgba(0, 0, 0, 0.55);
 }
 
