@@ -218,6 +218,7 @@ button {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
+  min-height: 44px;
   color: var(--text);
   text-decoration: none;
   transition: color 0.2s ease;
@@ -864,8 +865,14 @@ button {
   min-width: 0;
 }
 
+/* На светлых секциях жёлтая обводка фокуса теряется — используем тёмную. */
+.hits :focus-visible,
+.about :focus-visible {
+  outline-color: var(--ink);
+}
+
 .hits__kicker {
-  color: #946500;
+  color: #6b4700;
 }
 
 .hits__title {
@@ -1343,7 +1350,7 @@ button {
 .about__phone {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 44px;
   color: var(--ink);
   text-decoration: underline;
   text-decoration-thickness: 2px;
@@ -1742,8 +1749,9 @@ button {
 
 .cart-line__remove {
   flex: 0 0 auto;
-  min-height: 36px;
-  padding: 0 10px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 9px;
   background: transparent;
@@ -1781,8 +1789,8 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 9px;
   background: rgba(var(--yellow-rgb), 0.14);
@@ -2271,16 +2279,16 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
+  html,
+  body {
+    scroll-behavior: auto !important;
   }
 
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

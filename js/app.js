@@ -320,6 +320,7 @@
     const nav = toggle ? document.getElementById(toggle.getAttribute('aria-controls')) : null;
     if (!toggle || !nav) return;
 
+    const header = toggle.closest('.site-header');
     const desktopQuery = window.matchMedia('(min-width: 769px)');
 
     function isOpen() {
@@ -336,9 +337,26 @@
       setOpen(!isOpen());
     });
 
+    toggle.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab' || event.shiftKey || !isOpen()) return;
+      const firstLink = nav.querySelector('a[href], button:not([disabled])');
+      if (!firstLink) return;
+      // Меню в DOM идёт раньше кнопки-бургера, поэтому переводим фокус в него вручную.
+      event.preventDefault();
+      firstLink.focus();
+    });
+
     nav.addEventListener('click', (event) => {
       if (event.target.closest('a')) setOpen(false);
     });
+
+    if (header) {
+      header.addEventListener('focusout', (event) => {
+        if (!isOpen()) return;
+        const next = event.relatedTarget;
+        if (next instanceof Node && !header.contains(next)) setOpen(false);
+      });
+    }
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !event.defaultPrevented && isOpen()) {
