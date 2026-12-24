@@ -67,6 +67,221 @@
     });
   }
 
+  function formatPrice(amount) {
+    const grouped = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+    return `${grouped}\u00A0₽`;
+  }
+
+  function initAccordionKeyboard(accordion) {
+    const triggers = Array.from(accordion.querySelectorAll('.menu-accordion__trigger'));
+
+    accordion.addEventListener('keydown', (event) => {
+      const index = triggers.indexOf(event.target);
+      if (index === -1) return;
+
+      let nextIndex = null;
+      if (event.key === 'ArrowDown') nextIndex = (index + 1) % triggers.length;
+      else if (event.key === 'ArrowUp') nextIndex = (index - 1 + triggers.length) % triggers.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = triggers.length - 1;
+
+      if (nextIndex === null) return;
+      event.preventDefault();
+      triggers[nextIndex].focus();
+    });
+  }
+
+  function initMenu() {
+    const catalog = window.STAMBUL_MENU;
+    if (!catalog || !Array.isArray(catalog.items) || !Array.isArray(catalog.categories)) return;
+
+    const itemsById = new Map(catalog.items.map((item) => [item.id, item]));
+
+    function renderHits() {
+      const list = document.querySelector('[data-hits-list]');
+      if (!list) return;
+
+      const cards = (catalog.hits || [])
+        .map((id) => itemsById.get(id))
+        .filter(Boolean)
+        .map((item) => {
+          const prices = item.variants.map((variant) => variant.price);
+          const minPrice = Math.min(...prices);
+          const priceText =
+            item.variants.length > 1 ? `от\u00A0${formatPrice(minPrice)}` : formatPrice(minPrice);
+          const image = item.image || {};
+
+          const article = document.createElement('article');
+          article.className = 'hit-card';
+          article.dataset.itemId = item.id;
+
+          const media = document.createElement('div');
+          media.className = 'hit-card__media';
+          if (image.src) {
+            const img = document.createElement('img');
+            img.className = 'hit-card__photo';
+            img.src = image.src;
+            img.width = image.width;
+            img.height = image.height;
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            img.alt = image.alt || item.name;
+            media.append(img);
+          }
+
+          const body = document.createElement('div');
+          body.className = 'hit-card__body';
+
+          const title = document.createElement('h3');
+          title.className = 'hit-card__title';
+          title.textContent = item.name;
+
+          const description = document.createElement('p');
+          description.className = 'hit-card__description';
+          description.dataset.hitDescription = '';
+          description.textContent = item.description || '';
+
+          const price = document.createElement('p');
+          price.className = 'hit-card__price';
+          price.dataset.hitPrice = '';
+          price.textContent = priceText;
+
+          body.append(title, description, price);
+          article.append(media, body);
+          return article;
+        });
+
+      list.replaceChildren(...cards);
+    }
+
+    function renderMenu() {
+      const root = document.querySelector('[data-menu-accordion]');
+      if (!root) return;
+
+      const accordion = document.createElement('div');
+      accordion.className = 'menu-accordion__list';
+
+      catalog.categories.forEach((category, index) => {
+        const categoryItems = catalog.items.filter((item) => item.category === category.id);
+        const triggerId = `menu-category-${category.id}`;
+        const panelId = `menu-panel-${category.id}`;
+        const expanded = index === 0;
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'menu-accordion__item';
+
+        const heading = document.createElement('h3');
+        heading.className = 'menu-accordion__heading';
+
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'menu-accordion__trigger';
+        button.id = triggerId;
+        button.setAttribute('aria-expanded', String(expanded));
+        button.setAttribute('aria-controls', panelId);
+
+        const label = document.createElement('span');
+        label.className = 'menu-accordion__label';
+        label.textContent = category.name;
+
+        const icon = document.createElement('span');
+        icon.className = 'menu-accordion__icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML =
+          '<svg viewBox="0 0 20 20" width="18" height="18" focusable="false"><path d="m4 7 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+        button.append(label, icon);
+
+        const panel = document.createElement('div');
+        panel.className = 'menu-accordion__panel';
+        panel.id = panelId;
+        panel.setAttribute('role', 'region');
+        panel.setAttribute('aria-labelledby', triggerId);
+        panel.hidden = !expanded;
+
+        const list = document.createElement('ul');
+        list.className = 'menu-list';
+
+        categoryItems.forEach((menuItem) => {
+          const row = document.createElement('li');
+          row.className = 'menu-item';
+          row.dataset.itemId = menuItem.id;
+
+          const name = document.createElement('span');
+          name.className = 'menu-item__name';
+          name.textContent = menuItem.name;
+
+          const prices = document.createElement('span');
+          prices.className = 'menu-item__prices';
+
+          menuItem.variants.forEach((variant) => {
+            const priceLine = document.createElement('span');
+            priceLine.className = 'menu-item__price-line';
+
+            if (menuItem.variants.length > 1 && variant.label) {
+              const variantLabel = document.createElement('span');
+              variantLabel.className = 'menu-item__variant';
+              variantLabel.textContent = variant.label;
+              priceLine.append(variantLabel, document.createTextNode(' — '));
+            }
+
+            const price = document.createElement('span');
+            price.className = 'menu-item__price';
+            price.textContent = formatPrice(variant.price);
+            priceLine.append(price);
+            prices.append(priceLine);
+          });
+
+          row.append(name, prices);
+          list.append(row);
+        });
+
+        panel.append(list);
+        heading.append(button);
+        wrapper.append(heading, panel);
+        accordion.append(wrapper);
+
+        button.addEventListener('click', () => {
+          const next = button.getAttribute('aria-expanded') !== 'true';
+          button.setAttribute('aria-expanded', String(next));
+          panel.hidden = !next;
+        });
+      });
+
+      root.replaceChildren(accordion);
+      initAccordionKeyboard(accordion);
+    }
+
+    function renderAddons() {
+      const list = document.querySelector('[data-addons-list]');
+      if (!list) return;
+
+      const addonsItems = catalog.items.filter((item) => item.category === 'addons');
+      const rows = addonsItems.map((item) => {
+        const row = document.createElement('li');
+        row.className = 'addons__item';
+        row.dataset.itemId = item.id;
+
+        const name = document.createElement('span');
+        name.className = 'addons__item-name';
+        name.textContent = item.name;
+
+        const price = document.createElement('span');
+        price.className = 'addons__item-price';
+        price.textContent = formatPrice(item.variants[0].price);
+
+        row.append(name, price);
+        return row;
+      });
+
+      list.replaceChildren(...rows);
+    }
+
+    renderHits();
+    renderMenu();
+    renderAddons();
+  }
+
   function initNav() {
     const toggle = document.querySelector('[data-nav-toggle]');
     const nav = toggle ? document.getElementById(toggle.getAttribute('aria-controls')) : null;
@@ -111,5 +326,6 @@
   }
 
   applyConfig();
+  initMenu();
   initNav();
 })();

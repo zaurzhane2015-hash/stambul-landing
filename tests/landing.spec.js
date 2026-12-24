@@ -108,6 +108,7 @@ test.describe('Загрузка и каркас страницы', () => {
         alt: element.getAttribute('alt'),
         width: element.getAttribute('width'),
         height: element.getAttribute('height'),
+        loading: element.getAttribute('loading'),
         naturalWidth: element.naturalWidth,
         naturalHeight: element.naturalHeight,
         complete: element.complete,
@@ -120,12 +121,23 @@ test.describe('Загрузка и каркас страницы', () => {
       expect(image.alt, `alt у ${image.src}`).toBeTruthy();
       expect(image.alt.trim().length, `alt у ${image.src}`).toBeGreaterThan(2);
       expect(image.alt, `alt у ${image.src} должен быть на русском`).toMatch(/[А-Яа-яЁё]/);
-      expect(image.complete, `изображение ${image.src} не догрузилось`).toBe(true);
-      expect(image.naturalWidth, `изображение ${image.src} не загрузилось`).toBeGreaterThan(0);
-      if (image.width !== null || image.height !== null) {
-        expect(Number(image.width), `width у ${image.src}`).toBeGreaterThan(0);
-        expect(Number(image.height), `height у ${image.src}`).toBeGreaterThan(0);
+      expect(Number(image.width), `width у ${image.src}`).toBeGreaterThan(0);
+      expect(Number(image.height), `height у ${image.src}`).toBeGreaterThan(0);
+      if (image.loading !== 'lazy') {
+        expect(image.complete, `изображение ${image.src} не догрузилось`).toBe(true);
+        expect(image.naturalWidth, `изображение ${image.src} не загрузилось`).toBeGreaterThan(0);
       }
+    }
+
+    const imageCount = images.length;
+    for (let index = 0; index < imageCount; index += 1) {
+      const image = page.locator('img').nth(index);
+      await image.scrollIntoViewIfNeeded();
+      await expect
+        .poll(async () => image.evaluate((element) => element.complete && element.naturalWidth > 0), {
+          message: `изображение ${images[index].src} не загрузилось после прокрутки`,
+        })
+        .toBe(true);
     }
 
     expect(await page.evaluate(() => document.fonts.status)).toBe('loaded');

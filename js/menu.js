@@ -1,0 +1,223 @@
+'use strict';
+
+/*
+ * Единый каталог меню — источник правды для хитов, полного меню,
+ * блока «Добавки» и (в следующих тикетах) Корзины.
+ *
+ * Позиция: id, category, name, variants (label + price в рублях).
+ * У позиции с одним вариантом label пустой. Хиты меню задаются списком id.
+ * Фото и описания нужны только карточкам хитов.
+ */
+window.STAMBUL_MENU = {
+  categories: [
+    { id: 'shawarma', name: 'Шаурма' },
+    { id: 'dishes', name: 'Блюда' },
+    { id: 'snacks', name: 'Сендвичи и снеки' },
+    { id: 'drinks', name: 'Напитки и соусы' },
+    { id: 'addons', name: 'Добавки' },
+  ],
+
+  hits: ['shawarma-classic', 'shawarma-cheese-lavash', 'gyro', 'danar'],
+
+  items: [
+    {
+      id: 'shawarma-classic',
+      category: 'shawarma',
+      name: 'Шаурма классическая',
+      description: 'Классическая шаурма. Два размера на выбор: Большая и Маленькая.',
+      image: {
+        src: 'assets/img/hit-classic.webp',
+        width: 1000,
+        height: 571,
+        alt: 'Шаурма классическая в лаваше с курицей и овощами, разрезанная пополам, на деревянной доске',
+      },
+      variants: [
+        { id: 'large', label: 'Большая', price: 300 },
+        { id: 'small', label: 'Маленькая', price: 250 },
+      ],
+    },
+    {
+      id: 'shawarma-cheese-lavash',
+      category: 'shawarma',
+      name: 'Шаурма в сырном лаваше',
+      description: 'Шаурма в сырном лаваше. Два размера на выбор: Большая и Маленькая.',
+      image: {
+        src: 'assets/img/hit-cheese.jpg',
+        width: 490,
+        height: 736,
+        alt: 'Шаурма в сырном лаваше с курицей и овощами, разрезанная пополам',
+      },
+      variants: [
+        { id: 'large', label: 'Большая', price: 300 },
+        { id: 'small', label: 'Маленькая', price: 250 },
+      ],
+    },
+    {
+      id: 'shawarma-three-cheeses',
+      category: 'shawarma',
+      name: 'Шаурма три сыра',
+      variants: [
+        { id: 'large', label: 'Большая', price: 350 },
+        { id: 'small', label: 'Маленькая', price: 300 },
+      ],
+    },
+    {
+      id: 'shawarma-vegetarian',
+      category: 'shawarma',
+      name: 'Шаурма вегетарианская',
+      variants: [{ id: 'standard', label: '', price: 250 }],
+    },
+    {
+      id: 'shawarma-pita',
+      category: 'shawarma',
+      name: 'Шаурма в пите',
+      variants: [{ id: 'standard', label: '', price: 300 }],
+    },
+    {
+      id: 'shawarma-turkish',
+      category: 'shawarma',
+      name: 'Шаурма турецкая',
+      variants: [
+        { id: 'large', label: 'Большая', price: 330 },
+        { id: 'small', label: 'Маленькая', price: 270 },
+      ],
+    },
+    {
+      id: 'gyro',
+      category: 'dishes',
+      name: 'Гиро',
+      description: 'Гиро из раздела «Блюда». Одна порция.',
+      image: {
+        src: 'assets/img/hit-gyro.jpg',
+        width: 676,
+        height: 676,
+        alt: 'Гиро в лаваше с курицей, свежими овощами и соусом крупным планом',
+      },
+      variants: [{ id: 'standard', label: '', price: 350 }],
+    },
+    {
+      id: 'fajitos',
+      category: 'dishes',
+      name: 'Фахитос',
+      variants: [{ id: 'standard', label: '', price: 300 }],
+    },
+    {
+      id: 'danar',
+      category: 'dishes',
+      name: 'Данар',
+      description: 'Данар из раздела «Блюда». Одна порция.',
+      image: {
+        src: 'assets/img/hit-danar.jpg',
+        width: 736,
+        height: 552,
+        alt: 'Данар в лепёшке с мясом, помидорами и зеленью, разрезанный пополам',
+      },
+      variants: [{ id: 'standard', label: '', price: 300 }],
+    },
+    {
+      id: 'skepasti',
+      category: 'dishes',
+      name: '«Скепасти»',
+      variants: [{ id: 'standard', label: '', price: 420 }],
+    },
+    {
+      id: 'sandwich-chicken',
+      category: 'snacks',
+      name: 'Сендвич с курицей',
+      variants: [{ id: 'standard', label: '', price: 300 }],
+    },
+    {
+      id: 'sandwich-beef',
+      category: 'snacks',
+      name: 'Сендвич с говядиной',
+      variants: [{ id: 'standard', label: '', price: 300 }],
+    },
+    {
+      id: 'hotdog-lavash',
+      category: 'snacks',
+      name: 'Хот-дог в лаваше',
+      variants: [{ id: 'standard', label: '', price: 220 }],
+    },
+    {
+      id: 'hotdog-bun',
+      category: 'snacks',
+      name: 'Хот-дог в булочке',
+      variants: [{ id: 'standard', label: '', price: 200 }],
+    },
+    {
+      id: 'freeburger',
+      category: 'snacks',
+      name: 'Фрибургер',
+      variants: [{ id: 'standard', label: '', price: 200 }],
+    },
+    {
+      id: 'nuggets',
+      category: 'snacks',
+      name: 'Наггетсы',
+      variants: [
+        { id: 'pcs-6', label: '6 шт.', price: 200 },
+        { id: 'pcs-9', label: '9 шт.', price: 250 },
+      ],
+    },
+    {
+      id: 'fries',
+      category: 'snacks',
+      name: 'Картофель фри',
+      variants: [{ id: 'standard', label: '', price: 150 }],
+    },
+    {
+      id: 'cheese-balls',
+      category: 'snacks',
+      name: 'Сырные шарики',
+      variants: [{ id: 'standard', label: '', price: 250 }],
+    },
+    {
+      id: 'onion-rings',
+      category: 'snacks',
+      name: 'Луковые кольца',
+      variants: [{ id: 'standard', label: '', price: 230 }],
+    },
+    {
+      id: 'tea',
+      category: 'drinks',
+      name: 'Чай',
+      variants: [{ id: 'standard', label: '', price: 50 }],
+    },
+    {
+      id: 'coffee',
+      category: 'drinks',
+      name: 'Кофе',
+      variants: [{ id: 'standard', label: '', price: 50 }],
+    },
+    {
+      id: 'sauces',
+      category: 'drinks',
+      name: 'Соусы',
+      variants: [{ id: 'standard', label: '', price: 40 }],
+    },
+    {
+      id: 'addon-cucumbers',
+      category: 'addons',
+      name: 'Огурцы',
+      variants: [{ id: 'standard', label: '', price: 30 }],
+    },
+    {
+      id: 'addon-mushrooms',
+      category: 'addons',
+      name: 'Грибы',
+      variants: [{ id: 'standard', label: '', price: 30 }],
+    },
+    {
+      id: 'addon-cheese',
+      category: 'addons',
+      name: 'Сыр',
+      variants: [{ id: 'standard', label: '', price: 40 }],
+    },
+    {
+      id: 'addon-jalapeno',
+      category: 'addons',
+      name: 'Халапеньо',
+      variants: [{ id: 'standard', label: '', price: 30 }],
+    },
+  ],
+};
