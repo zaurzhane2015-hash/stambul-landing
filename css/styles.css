@@ -1388,11 +1388,6 @@ button {
     gap: 3px;
   }
 
-  .menu-item__prices {
-    justify-content: flex-start;
-    text-align: left;
-  }
-
   .menu-item__actions {
     justify-content: flex-start;
   }

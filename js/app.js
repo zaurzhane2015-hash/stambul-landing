@@ -240,7 +240,7 @@
           name.textContent = menuItem.name;
 
           const actions = document.createElement('div');
-          actions.className = 'menu-item__prices menu-item__actions';
+          actions.className = 'menu-item__actions';
 
           menuItem.variants.forEach((variant) => {
             actions.append(createAddButton('menu-item__add', menuItem, variant));

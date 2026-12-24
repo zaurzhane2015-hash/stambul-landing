@@ -277,12 +277,6 @@
     }
 
     if (totalValue) totalValue.textContent = isEmpty ? '' : formatPrice(total);
-
-    document.dispatchEvent(
-      new CustomEvent('stambul:cart-change', {
-        detail: { lines: getLines(), unitCount, total },
-      }),
-    );
   }
 
   function showToast(message) {
@@ -324,6 +318,11 @@
     });
   }
 
+  function focusDrawerTarget(preferred) {
+    const target = preferred || closeButton || drawer;
+    if (target) target.focus({ preventScroll: true });
+  }
+
   function getFocusableElements() {
     if (!drawer) return [];
     return Array.from(
@@ -342,7 +341,11 @@
     isOpen = true;
     lastOpener = opener instanceof HTMLElement ? opener : document.activeElement;
 
-    document.dispatchEvent(new CustomEvent('stambul:cart-open'));
+    const navToggle = document.querySelector('[data-nav-toggle]');
+    if (navToggle && navToggle.getAttribute('aria-expanded') === 'true') {
+      // Закрыть открытое мобильное меню, если Корзина открыта поверх него.
+      navToggle.click();
+    }
 
     setBackgroundInert(true);
     previousHtmlOverflow = document.documentElement.style.overflow;
@@ -357,14 +360,11 @@
 
     root.hidden = false;
     render();
-
-    const focusTarget = closeButton || drawer;
-    focusTarget.focus({ preventScroll: true });
+    focusDrawerTarget(closeButton);
   }
 
-  function close(options) {
+  function close() {
     if (!isOpen || !root) return;
-    const restoreFocus = !options || options.restoreFocus !== false;
     isOpen = false;
 
     root.hidden = true;
@@ -376,13 +376,11 @@
     const opener = lastOpener;
     lastOpener = null;
 
-    if (restoreFocus) {
-      if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
-        opener.focus({ preventScroll: true });
-      } else {
-        const fallback = document.querySelector('[data-cart-open]');
-        if (fallback) fallback.focus({ preventScroll: true });
-      }
+    if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+      opener.focus({ preventScroll: true });
+    } else {
+      const fallback = document.querySelector('[data-cart-open]');
+      if (fallback) fallback.focus({ preventScroll: true });
     }
   }
 
@@ -391,10 +389,7 @@
     lines = [];
     saveLines();
     render();
-    if (isOpen) {
-      const target = toMenuLink || closeButton || drawer;
-      if (target) target.focus({ preventScroll: true });
-    }
+    if (isOpen) focusDrawerTarget(toMenuLink);
   }
 
   function applyLineAction(action, itemId, variantId) {
@@ -423,8 +418,7 @@
     if (!isOpen) return;
 
     if (lines.length === 0) {
-      const target = toMenuLink || closeButton || drawer;
-      if (target) target.focus({ preventScroll: true });
+      focusDrawerTarget(toMenuLink);
       return;
     }
 
@@ -535,26 +529,5 @@
   document.addEventListener('click', handleDocumentClick);
   document.addEventListener('keydown', handleKeydown);
 
-  document.addEventListener('stambul:cart-open', () => {
-    // Закрыть открытое мобильное меню, если Корзина открыта поверх него.
-    const navToggle = document.querySelector('[data-nav-toggle]');
-    if (navToggle && navToggle.getAttribute('aria-expanded') === 'true') {
-      navToggle.click();
-    }
-  });
-
   render();
-
-  window.STAMBUL_CART = {
-    storageKey: STORAGE_KEY,
-    addItem,
-    open: (opener) => open(opener || document.querySelector('[data-cart-open]')),
-    close,
-    clear: clearCart,
-    getLines,
-    getTotal,
-    getUnitCount,
-    resolve,
-    formatPrice,
-  };
 })();

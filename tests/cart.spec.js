@@ -676,6 +676,52 @@ test.describe('Доступность и закрытие Корзины', () =>
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
   });
+
+  test('при prefers-reduced-motion анимации и переходы Корзины отключены', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const issues = await openHome(page);
+
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+      )
+      .toBe(true);
+
+    await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
+    await headerCart(page).click();
+    await expect(cartDialog(page)).toBeVisible();
+
+    const durations = await page.evaluate(() => {
+      const toMilliseconds = (value) =>
+        Math.max(
+          ...value.split(',').map((part) => {
+            const trimmed = part.trim();
+            const number = Number.parseFloat(trimmed);
+            return trimmed.endsWith('ms') ? number : number * 1000;
+          }),
+        );
+      const drawer = document.querySelector('[data-cart-drawer]');
+      const overlay = document.querySelector('[data-cart-overlay]');
+      const toast = document.querySelector('[data-toast]');
+      return {
+        scrollBehavior: getComputedStyle(document.documentElement).scrollBehavior,
+        drawerAnimation: toMilliseconds(getComputedStyle(drawer).animationDuration),
+        overlayAnimation: toMilliseconds(getComputedStyle(overlay).animationDuration),
+        toastTransition: toMilliseconds(getComputedStyle(toast).transitionDuration),
+      };
+    });
+
+    expect(durations.scrollBehavior).toBe('auto');
+    expect(durations.drawerAnimation).toBeLessThanOrEqual(1);
+    expect(durations.overlayAnimation).toBeLessThanOrEqual(1);
+    expect(durations.toastTransition).toBeLessThanOrEqual(1);
+
+    await page.keyboard.press('Escape');
+    await expect(cartDialog(page)).toBeHidden();
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
 });
 
 test.describe('Мобильная панель Корзины', () => {
@@ -780,7 +826,9 @@ test.describe('Мобильная панель Корзины', () => {
 });
 
 test.describe('Корзина при открытии с диска', () => {
-  test('со страницы file:// товар добавляется в Корзину и она открывается', async ({ page }) => {
+  test('со страницы file:// Позиция меню добавляется в Корзину и она открывается', async ({
+    page,
+  }) => {
     const issues = watchPage(page);
     await page.goto(INDEX_FILE_URL);
     await page.waitForLoadState('load');
