@@ -242,8 +242,16 @@
           const actions = document.createElement('div');
           actions.className = 'menu-item__actions';
 
+          const isAddon = menuItem.category === 'addons';
           menuItem.variants.forEach((variant) => {
-            actions.append(createAddButton('menu-item__add', menuItem, variant));
+            if (isAddon) {
+              const price = document.createElement('span');
+              price.className = 'menu-item__price';
+              price.textContent = formatPrice(variant.price);
+              actions.append(price);
+            } else {
+              actions.append(createAddButton('menu-item__add', menuItem, variant));
+            }
           });
 
           row.append(name, actions);
@@ -251,6 +259,14 @@
         });
 
         panel.append(list);
+
+        if (category.id === 'addons') {
+          const note = document.createElement('p');
+          note.className = 'menu-addons-note';
+          note.textContent = 'Добавки выбираются в корзине — отдельно для каждой позиции.';
+          panel.append(note);
+        }
+
         heading.append(button);
         wrapper.append(heading, panel);
         accordion.append(wrapper);
@@ -283,9 +299,11 @@
         name.className = 'addons__item-name';
         name.textContent = item.name;
 
-        const button = createAddButton('addons__add', item, item.variants[0]);
+        const price = document.createElement('span');
+        price.className = 'addons__price';
+        price.textContent = formatPrice(item.variants[0].price);
 
-        row.append(name, button);
+        row.append(name, price);
         return row;
       });
 

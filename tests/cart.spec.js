@@ -61,8 +61,20 @@ function addonRow(page, name) {
   return page.locator('#addons li.addons__item').filter({ hasText: name });
 }
 
-function addonAddButton(page, name) {
-  return addonRow(page, name).getByRole('button', { name: /Добавить/ });
+function addonsToggle(line) {
+  return line.locator('[data-cart-addons-toggle]');
+}
+
+function addonCheckbox(line, addonName) {
+  return line.getByRole('checkbox', { name: new RegExp(escapeRegExp(addonName)) });
+}
+
+async function openAddonsPanel(line) {
+  const toggle = addonsToggle(line);
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click();
+  }
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
 async function expandCategory(page, name) {
@@ -104,7 +116,7 @@ async function reloadHome(page) {
 }
 
 test.describe('Добавление в Корзину', () => {
-  test('кнопки добавления есть на карточках Хитов, у всех Позиций меню и в «Добавках»', async ({
+  test('кнопки добавления есть у хитов и блюд меню, а «Добавки» показаны только с ценами', async ({
     page,
   }) => {
     const issues = await openHome(page);
@@ -134,24 +146,36 @@ test.describe('Добавление в Корзину', () => {
     for (const item of catalog.items) {
       const row = menuRow(page, item.name);
       const buttons = row.getByRole('button');
+      const isAddon = item.category === 'addons';
+
       await expect(buttons, `кнопки вариантов позиции «${item.name}»`).toHaveCount(
-        item.variants.length,
+        isAddon ? 0 : item.variants.length,
       );
       for (let index = 0; index < item.variants.length; index += 1) {
         const variant = item.variants[index];
+        const price = formatPrice(variant.price);
+        if (isAddon) {
+          await expect(row, `цена добавки «${item.name}»`).toContainText(price);
+          continue;
+        }
         const button = buttons.nth(index);
-        await expect(button).toContainText(formatPrice(variant.price));
+        await expect(button).toContainText(price);
         if (variant.label) await expect(button).toContainText(variant.label);
       }
     }
 
+    await expect(page.locator('#menu')).toContainText(
+      'Добавки выбираются в корзине — отдельно для каждой позиции.',
+    );
+
     const addonItems = catalog.items.filter((item) => item.category === 'addons');
     await expect(page.locator('#addons li.addons__item')).toHaveCount(addonItems.length);
     for (const item of addonItems) {
-      const buttons = addonRow(page, item.name).getByRole('button');
-      await expect(buttons, `кнопка добавки «${item.name}»`).toHaveCount(1);
-      await expect(buttons).toContainText(formatPrice(item.variants[0].price));
+      const row = addonRow(page, item.name);
+      await expect(row.getByRole('button'), `кнопка добавки «${item.name}»`).toHaveCount(0);
+      await expect(row).toContainText(formatPrice(item.variants[0].price));
     }
+    await expect(page.locator('[data-add-to-cart][data-item-id^="addon-"]')).toHaveCount(0);
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
@@ -307,29 +331,173 @@ test.describe('Добавление в Корзину', () => {
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('Добавки добавляются как отдельные Позиции меню и входят в итог', async ({ page }) => {
+  test('добавки привязываются к конкретной позиции и входят в её цену за штуку', async ({
+    page,
+  }) => {
     const issues = await openHome(page);
 
-    await addonAddButton(page, 'Огурцы').click();
-    await addonAddButton(page, 'Сыр').click();
-    await expectHeaderSummary(page, 2, 70);
+    const addClassicLarge = hitAddButton(page, 'Шаурма классическая', 'Большая');
+    await addClassicLarge.click();
+    await addClassicLarge.click();
+    await hitAddButton(page, 'Шаурма в сырном лаваше', 'Большая').click();
+    await expandCategory(page, 'Напитки и соусы');
+    await menuAddButton(page, 'Чай').click();
+    await expectHeaderSummary(page, 4, 950);
 
     await headerCart(page).click();
     const dialog = cartDialog(page);
     await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+
+    const classicLine = cartLine(page, 'Шаурма классическая', 'Большая');
+    const cheeseLavashLine = cartLine(page, 'Шаурма в сырном лаваше', 'Большая');
+    const teaLine = cartLine(page, 'Чай');
+    await expect(addonsToggle(teaLine), 'напиткам добавки не предлагаются').toHaveCount(0);
+
+    await openAddonsPanel(classicLine);
+    await addonCheckbox(classicLine, 'Сыр').click();
+    await expect(addonCheckbox(classicLine, 'Сыр')).toBeChecked();
+    await expect(classicLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `340${NBSP}₽ / шт.`,
+    );
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(680));
+    await expect(classicLine.locator('[data-cart-line-addons]')).toHaveText('Добавки: Сыр');
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(1030));
+    await expectHeaderSummary(page, 4, 1030);
+
+    await openAddonsPanel(cheeseLavashLine);
+    await addonCheckbox(cheeseLavashLine, 'Огурцы').click();
+    await addonCheckbox(cheeseLavashLine, 'Халапеньо').click();
+    await expect(cheeseLavashLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `360${NBSP}₽ / шт.`,
+    );
+    await expect(cheeseLavashLine.locator('[data-cart-line-addons]')).toContainText('Огурцы');
+    await expect(cheeseLavashLine.locator('[data-cart-line-addons]')).toContainText('Халапеньо');
+    await expect(classicLine.locator('[data-cart-line-addons]')).toHaveText('Добавки: Сыр');
+    await expect(cheeseLavashLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(360));
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(1090));
+    await expectHeaderSummary(page, 4, 1090);
+
+    await openAddonsPanel(classicLine);
+    await addonCheckbox(classicLine, 'Сыр').click();
+    await expect(addonCheckbox(classicLine, 'Сыр')).not.toBeChecked();
+    await expect(classicLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `300${NBSP}₽ / шт.`,
+    );
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(600));
+    await expect(classicLine.locator('[data-cart-line-addons]')).toHaveCount(0);
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(1010));
+    await expectHeaderSummary(page, 4, 1010);
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('одинаковые наборы добавок объединяются, а с разными наборами остаются отдельными строками', async ({
+    page,
+  }) => {
+    const issues = await openHome(page);
+
+    const addClassicLarge = hitAddButton(page, 'Шаурма классическая', 'Большая');
+    await addClassicLarge.click();
+    await addClassicLarge.click();
+    await headerCart(page).click();
+    const dialog = cartDialog(page);
+    await expect(dialog.locator('.cart-line')).toHaveCount(1);
+
+    const classicLine = cartLine(page, 'Шаурма классическая', 'Большая');
+    await openAddonsPanel(classicLine);
+    await addonCheckbox(classicLine, 'Сыр').click();
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(680));
+    await expectHeaderSummary(page, 2, 680);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await addClassicLarge.click();
+    await expectHeaderSummary(page, 3, 980);
+
+    await headerCart(page).click();
+    await expect(dialog).toBeVisible();
     await expect(dialog.locator('.cart-line')).toHaveCount(2);
 
-    const cucumbersLine = cartLine(page, 'Огурцы');
-    const cheeseLine = cartLine(page, 'Сыр');
-    await expect(cucumbersLine).toContainText('30' + NBSP + '₽ / шт.');
-    await expect(cheeseLine).toContainText('40' + NBSP + '₽ / шт.');
-    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(70));
+    const withCheese = dialog.locator('.cart-line').filter({ hasText: 'Добавки: Сыр' });
+    const plainLine = dialog.locator('.cart-line').filter({ hasNotText: 'Добавки:' });
+    await expect(withCheese).toHaveCount(1);
+    await expect(plainLine).toHaveCount(1);
 
-    await cucumbersLine.getByRole('button', { name: /Увеличить/ }).click();
-    await expect(cucumbersLine.locator('[data-cart-qty]')).toHaveText('2');
-    await expect(cucumbersLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(60));
-    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(100));
-    await expectHeaderSummary(page, 3, 100);
+    await openAddonsPanel(plainLine);
+    await addonCheckbox(plainLine, 'Сыр').click();
+    await expect(dialog.locator('.cart-line')).toHaveCount(1);
+
+    const mergedLine = cartLine(page, 'Шаурма классическая', 'Большая');
+    await expect(mergedLine.locator('[data-cart-qty]')).toHaveText('3');
+    await expect(mergedLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `340${NBSP}₽ / шт.`,
+    );
+    await expect(mergedLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(1020));
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(1020));
+    await expectHeaderSummary(page, 3, 1020);
+    const cheeseCheckbox = addonCheckbox(mergedLine, 'Сыр');
+    await expect(cheeseCheckbox).toBeChecked();
+    await expect(cheeseCheckbox).toBeFocused();
+
+    await cheeseCheckbox.click();
+    await expect(addonCheckbox(mergedLine, 'Сыр')).not.toBeChecked();
+    await expect(dialog.locator('.cart-line')).toHaveCount(1);
+    await expect(mergedLine.locator('[data-cart-qty]')).toHaveText('3');
+    await expect(mergedLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `300${NBSP}₽ / шт.`,
+    );
+    await expect(mergedLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(900));
+    await expect(mergedLine.locator('[data-cart-line-addons]')).toHaveCount(0);
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(900));
+    await expectHeaderSummary(page, 3, 900);
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('выбор добавок доступен с клавиатуры и сохраняет фокус в открытой панели', async ({
+    page,
+  }) => {
+    const issues = await openHome(page);
+    await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
+    await headerCart(page).click();
+    const dialog = cartDialog(page);
+    await expect(dialog).toBeVisible();
+
+    const line = cartLine(page, 'Шаурма классическая', 'Большая');
+    const toggle = addonsToggle(line);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const panelId = await toggle.getAttribute('aria-controls');
+    expect(panelId, 'у кнопки добавок должен быть aria-controls').toBeTruthy();
+    const panel = dialog.locator(`#${panelId}`);
+    await expect(panel).toBeHidden();
+    await expect(panel).toHaveAttribute('role', 'group');
+
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(panel).toBeVisible();
+
+    const cheese = addonCheckbox(line, 'Сыр');
+    await expect(cheese).toHaveAccessibleName(/Сыр/);
+    await expect(cheese).toHaveAccessibleName(/40/);
+    await cheese.focus();
+    await page.keyboard.press('Space');
+    await expect(cheese).toBeChecked();
+    await expect(cheese).toBeFocused();
+    await expect(line.locator('[data-cart-line-sum]')).toHaveText(formatPrice(340));
+    await expectHeaderSummary(page, 1, 340);
+
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel).toBeHidden();
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(headerCart(page)).toBeFocused();
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
@@ -385,8 +553,16 @@ test.describe('Сохранение и устойчивость Корзины',
     await addClassicLarge.click();
     await addClassicLarge.click();
     await hitAddButton(page, 'Гиро').click();
-    await addonAddButton(page, 'Огурцы').click();
-    await expectHeaderSummary(page, 4, 980);
+    await expectHeaderSummary(page, 3, 950);
+
+    await headerCart(page).click();
+    const dialog = cartDialog(page);
+    await expect(dialog).toBeVisible();
+    const gyroLine = cartLine(page, 'Гиро');
+    await openAddonsPanel(gyroLine);
+    await addonCheckbox(gyroLine, 'Огурцы').click();
+    await expectHeaderSummary(page, 3, 980);
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(980));
 
     const stored = await page.evaluate(() =>
       Object.entries(localStorage).map(([key, value]) => ({ key, value })),
@@ -394,32 +570,41 @@ test.describe('Сохранение и устойчивость Корзины',
     expect(stored, 'состав Корзины должен сохраняться в localStorage').toHaveLength(1);
     const savedEntries = JSON.parse(stored[0].value);
     expect(Array.isArray(savedEntries)).toBe(true);
+    expect(savedEntries).toHaveLength(2);
     expect(savedEntries).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           itemId: 'shawarma-classic',
           variantId: 'large',
+          addonIds: [],
           quantity: 2,
         }),
-        expect.objectContaining({ itemId: 'gyro', variantId: 'standard', quantity: 1 }),
-        expect.objectContaining({ itemId: 'addon-cucumbers', variantId: 'standard', quantity: 1 }),
+        expect.objectContaining({
+          itemId: 'gyro',
+          variantId: 'standard',
+          addonIds: ['addon-cucumbers'],
+          quantity: 1,
+        }),
       ]),
     );
 
     await reloadHome(page);
-    await expectHeaderSummary(page, 4, 980);
+    await expectHeaderSummary(page, 3, 980);
     await expect(cartDialog(page)).toBeHidden();
 
     await headerCart(page).click();
-    const dialog = cartDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(dialog.locator('.cart-line')).toHaveCount(2);
     await expect(cartLine(page, 'Шаурма классическая', 'Большая').locator('[data-cart-qty]')).toHaveText(
       '2',
     );
-    await expect(cartLine(page, 'Гиро').locator('[data-cart-line-sum]')).toHaveText(formatPrice(350));
-    await expect(cartLine(page, 'Огурцы').locator('[data-cart-line-sum]')).toHaveText(formatPrice(30));
+    const restoredGyro = cartLine(page, 'Гиро');
+    await expect(restoredGyro.locator('[data-cart-line-sum]')).toHaveText(formatPrice(380));
+    await expect(restoredGyro.locator('[data-cart-line-addons]')).toHaveText('Добавки: Огурцы');
     await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(980));
+
+    await openAddonsPanel(restoredGyro);
+    await expect(addonCheckbox(restoredGyro, 'Огурцы')).toBeChecked();
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
@@ -465,8 +650,17 @@ test.describe('Сохранение и устойчивость Корзины',
       { itemId: 'gyro', variantId: 'unknown-variant', quantity: 2 },
       { itemId: 'shawarma-classic', variantId: 'large', quantity: 0 },
       { itemId: 'garbage' },
+      { itemId: 'addon-cucumbers', variantId: 'standard', quantity: 3 },
+      { itemId: 'addon-cheese', variantId: 'standard', quantity: 1 },
+      { itemId: 'shawarma-classic', variantId: 'large', quantity: 1, addonIds: 'addon-cheese' },
       { itemId: 'tea', variantId: 'standard', quantity: 2 },
-      { itemId: 'shawarma-classic', variantId: 'large', quantity: 1 },
+      {
+        itemId: 'shawarma-classic',
+        variantId: 'large',
+        quantity: 1,
+        addonIds: ['addon-unknown', 'addon-cheese', 'addon-cheese'],
+      },
+      { itemId: 'gyro', variantId: 'standard', quantity: 1 },
     ];
 
     await page.evaluate(
@@ -476,19 +670,23 @@ test.describe('Сохранение и устойчивость Корзины',
 
     await reloadHome(page);
 
-    await expectHeaderSummary(page, 3, 400);
+    await expectHeaderSummary(page, 4, 790);
     await headerCart(page).click();
     const dialog = cartDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.cart-line')).toHaveCount(2);
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(dialog.locator('.cart-line[data-item-id^="addon-"]')).toHaveCount(0);
     await expect(cartLine(page, 'Чай').locator('[data-cart-qty]')).toHaveText('2');
     await expect(cartLine(page, 'Чай').locator('[data-cart-line-sum]')).toHaveText(formatPrice(100));
-    await expect(
-      cartLine(page, 'Шаурма классическая', 'Большая').locator('[data-cart-line-sum]'),
-    ).toHaveText(formatPrice(300));
-    await expect(dialog).not.toContainText('Гиро');
+    const classicLine = cartLine(page, 'Шаурма классическая', 'Большая');
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(340));
+    await expect(classicLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `340${NBSP}₽ / шт.`,
+    );
+    await expect(classicLine.locator('[data-cart-line-addons]')).toHaveText('Добавки: Сыр');
+    await expect(cartLine(page, 'Гиро').locator('[data-cart-line-sum]')).toHaveText(formatPrice(350));
     await expect(dialog).not.toContainText('unknown');
-    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(400));
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(790));
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
@@ -737,8 +935,7 @@ test.describe('Мобильная панель Корзины', () => {
     await addClassicLarge.click();
     await hitAddButton(page, 'Шаурма классическая', 'Маленькая').click();
     await hitAddButton(page, 'Гиро').click();
-    await addonAddButton(page, 'Сыр').click();
-    await expectHeaderSummary(page, 5, 1240);
+    await expectHeaderSummary(page, 4, 1200);
     await checkHorizontalOverflow(page);
 
     await headerCart(page).click();
@@ -776,7 +973,7 @@ test.describe('Мобильная панель Корзины', () => {
     await checkHorizontalOverflow(page);
 
     const lines = dialog.locator('.cart-line');
-    await expect(lines).toHaveCount(4);
+    await expect(lines).toHaveCount(3);
     const lineCount = await lines.count();
     for (let index = 0; index < lineCount; index += 1) {
       const lineBox = await lines.nth(index).boundingBox();
@@ -788,14 +985,50 @@ test.describe('Мобильная панель Корзины', () => {
     }
 
     const classicLine = cartLine(page, 'Шаурма классическая', 'Большая');
+    await openAddonsPanel(classicLine);
+    const cheeseLabel = classicLine.locator('.cart-addon').filter({ hasText: 'Сыр' });
+    const cheeseLabelBox = await cheeseLabel.boundingBox();
+    expect(cheeseLabelBox, 'строка добавки «Сыр» должна иметь размеры').not.toBeNull();
+    expect(cheeseLabelBox.height, 'строка добавки должна быть доступна для нажатия').toBeGreaterThanOrEqual(
+      36,
+    );
+    expect(cheeseLabelBox.x).toBeGreaterThanOrEqual(0);
+    expect(cheeseLabelBox.x + cheeseLabelBox.width).toBeLessThanOrEqual(viewport.width + 1);
+    await addonCheckbox(classicLine, 'Сыр').click();
+    await expectHeaderSummary(page, 4, 1280);
+    await expect(classicLine.locator('[data-cart-line-unit-price]')).toHaveText(
+      `340${NBSP}₽ / шт.`,
+    );
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(680));
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(1280));
+    await expect(lines).toHaveCount(3);
+    await checkHorizontalOverflow(page);
+    const overflowWithPanel = await dialog.evaluate((drawer) => {
+      const body = drawer.querySelector('.cart-drawer__body');
+      return {
+        drawerScrollWidth: drawer.scrollWidth,
+        drawerClientWidth: drawer.clientWidth,
+        bodyScrollWidth: body.scrollWidth,
+        bodyClientWidth: body.clientWidth,
+      };
+    });
+    expect(overflowWithPanel.drawerScrollWidth).toBeLessThanOrEqual(
+      overflowWithPanel.drawerClientWidth + 1,
+    );
+    expect(overflowWithPanel.bodyScrollWidth).toBeLessThanOrEqual(
+      overflowWithPanel.bodyClientWidth + 1,
+    );
+
     const plus = classicLine.getByRole('button', { name: /Увеличить/ });
     const minus = classicLine.getByRole('button', { name: /Уменьшить/ });
     const remove = classicLine.getByRole('button', { name: /Удалить/ });
+    const addonsButton = addonsToggle(classicLine);
 
     for (const [label, button] of [
       ['плюс', plus],
       ['минус', minus],
       ['удалить', remove],
+      ['добавки', addonsButton],
     ]) {
       const buttonBox = await button.boundingBox();
       expect(buttonBox, `кнопка «${label}» должна иметь размеры`).not.toBeNull();
@@ -807,13 +1040,19 @@ test.describe('Мобильная панель Корзины', () => {
 
     await plus.click();
     await expect(classicLine.locator('[data-cart-qty]')).toHaveText('3');
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(1020));
+    await expectHeaderSummary(page, 5, 1620);
     await minus.click();
     await expect(classicLine.locator('[data-cart-qty]')).toHaveText('2');
+    await expect(classicLine.locator('[data-cart-line-sum]')).toHaveText(formatPrice(680));
+    await expectHeaderSummary(page, 4, 1280);
 
-    const cheeseLine = cartLine(page, 'Сыр');
-    await cheeseLine.getByRole('button', { name: /Удалить/ }).click();
-    await expect(cheeseLine).toHaveCount(0);
-    await expect(lines).toHaveCount(3);
+    const gyroLine = cartLine(page, 'Гиро');
+    await gyroLine.getByRole('button', { name: /Удалить/ }).click();
+    await expect(gyroLine).toHaveCount(0);
+    await expect(lines).toHaveCount(2);
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(930));
+    await expectHeaderSummary(page, 3, 930);
     await checkHorizontalOverflow(page);
 
     await dialog.getByRole('button', { name: 'Закрыть корзину' }).click();

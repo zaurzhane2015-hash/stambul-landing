@@ -1,9 +1,12 @@
 'use strict';
 
 /*
- * Корзина: состояние (позиция + вариант + количество), сохранение в localStorage,
- * выдвижная панель-модалка и уведомление о добавлении.
+ * Корзина и оформление заказа: состояние (позиция + вариант + добавки + количество),
+ * сохранение в localStorage, выдвижная панель-модалка, форма оформления,
+ * валидация, предпросмотр состава и отправка текста заказа в WhatsApp.
  *
+ * Добавки — часть конкретной строки Корзины: они не добавляются отдельными
+ * позициями, хранятся в addonIds строки и входят в цену за штуку.
  * Ключ localStorage: 'stambul-cart'. Хранится только состав Корзины;
  * данные формы оформления сюда не попадают.
  */
@@ -11,22 +14,68 @@
   const STORAGE_KEY = 'stambul-cart';
   const catalog = window.STAMBUL_MENU || {};
   const items = Array.isArray(catalog.items) ? catalog.items : [];
+  const ADDON_CATEGORY_ID = 'addons';
+  const ADDON_ELIGIBLE_CATEGORIES = new Set(['shawarma', 'dishes', 'snacks']);
 
   const itemsById = new Map();
   const variantsByItem = new Map();
+  const addonItems = [];
+  const addonById = new Map();
+  const addonOrder = new Map();
 
   items.forEach((item) => {
     if (!item || typeof item.id !== 'string' || !Array.isArray(item.variants)) return;
     itemsById.set(item.id, item);
     variantsByItem.set(item.id, new Map(item.variants.map((variant) => [variant.id, variant])));
+    if (item.category === ADDON_CATEGORY_ID && item.variants.length > 0) {
+      addonById.set(item.id, item);
+      addonOrder.set(item.id, addonItems.length);
+      addonItems.push(item);
+    }
   });
 
+  function isAddon(itemId) {
+    return addonById.has(itemId);
+  }
+
+  function supportsAddons(item) {
+    return Boolean(item) && ADDON_ELIGIBLE_CATEGORIES.has(item.category);
+  }
+
   function resolve(itemId, variantId) {
+    if (isAddon(itemId)) return null;
     const item = itemsById.get(itemId);
     if (!item) return null;
     const variant = variantsByItem.get(itemId).get(variantId);
     if (!variant) return null;
     return { item, variant };
+  }
+
+  function addonName(addonId) {
+    const addon = addonById.get(addonId);
+    return addon ? addon.name : '';
+  }
+
+  function addonPrice(addonId) {
+    const addon = addonById.get(addonId);
+    return addon ? addon.variants[0].price : 0;
+  }
+
+  function normalizeAddonIds(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    raw.forEach((id) => {
+      if (typeof id === 'string' && addonById.has(id)) seen.add(id);
+    });
+    return Array.from(seen).sort((a, b) => addonOrder.get(a) - addonOrder.get(b));
+  }
+
+  function lineKey(itemId, variantId, addonIds) {
+    return `${itemId}\u0000${variantId}\u0000${addonIds.join(',')}`;
+  }
+
+  function lineKeyOf(line) {
+    return lineKey(line.itemId, line.variantId, line.addonIds);
   }
 
   function formatPrice(amount) {
@@ -81,17 +130,21 @@
 
     parsed.forEach((entry) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
-      const { itemId, variantId, quantity } = entry;
+      const { itemId, variantId, quantity, addonIds: rawAddonIds } = entry;
       if (typeof itemId !== 'string' || typeof variantId !== 'string') return;
       if (!Number.isSafeInteger(quantity) || quantity < 1) return;
-      if (!resolve(itemId, variantId)) return;
 
-      const key = `${itemId}\u0000${variantId}`;
+      const resolved = resolve(itemId, variantId);
+      if (!resolved) return;
+      if (rawAddonIds !== undefined && !Array.isArray(rawAddonIds)) return;
+
+      const addonIds = supportsAddons(resolved.item) ? normalizeAddonIds(rawAddonIds) : [];
+      const key = lineKey(itemId, variantId, addonIds);
       if (indexByKey.has(key)) {
         merged[indexByKey.get(key)].quantity += quantity;
       } else {
         indexByKey.set(key, merged.length);
-        merged.push({ itemId, variantId, quantity });
+        merged.push({ itemId, variantId, addonIds, quantity });
       }
     });
 
@@ -111,6 +164,7 @@
             lines.map((line) => ({
               itemId: line.itemId,
               variantId: line.variantId,
+              addonIds: line.addonIds,
               quantity: line.quantity,
             })),
           ),
@@ -134,6 +188,26 @@
   const countElement = document.querySelector('[data-cart-count]');
   const sumElement = document.querySelector('[data-cart-sum]');
   const toast = document.querySelector('[data-toast]');
+  const formSlot = root ? root.querySelector('[data-cart-form-slot]') : null;
+  const previewItems = root ? root.querySelector('[data-order-preview-items]') : null;
+  const formTemplate = document.getElementById('order-form-template');
+  const templateForm =
+    formTemplate && formTemplate.content
+      ? formTemplate.content.querySelector('form[data-order-form]')
+      : null;
+  const orderForm = templateForm ? templateForm.cloneNode(true) : null;
+  const fieldInputs = {};
+  const fieldErrors = {};
+  const ORDER_FIELDS = ['name', 'phone', 'address', 'comment'];
+  let addressField = null;
+
+  if (orderForm) {
+    ORDER_FIELDS.forEach((field) => {
+      fieldInputs[field] = orderForm.querySelector(`[name="${field}"]`);
+      fieldErrors[field] = orderForm.querySelector(`[data-error-for="${field}"]`);
+    });
+    addressField = orderForm.querySelector('[data-address-field]');
+  }
 
   const backgroundElements = Array.from(
     document.querySelectorAll('body > .skip-link, body > header, body > main, body > footer'),
@@ -142,12 +216,22 @@
   let isOpen = false;
   let lastOpener = null;
   let toastTimer = null;
+  let openAddonKey = null;
   let previousHtmlOverflow = '';
   let previousBodyOverflow = '';
   let previousBodyPaddingRight = '';
 
-  function findLineIndex(itemId, variantId) {
-    return lines.findIndex((line) => line.itemId === itemId && line.variantId === variantId);
+  function findLineIndex(itemId, variantId, addonIds) {
+    return lines.findIndex(
+      (line) => lineKeyOf(line) === lineKey(itemId, variantId, addonIds),
+    );
+  }
+
+  function getUnitPrice(line) {
+    const resolved = resolve(line.itemId, line.variantId);
+    if (!resolved) return null;
+    const addonsPrice = line.addonIds.reduce((sum, addonId) => sum + addonPrice(addonId), 0);
+    return resolved.variant.price + addonsPrice;
   }
 
   function getUnitCount() {
@@ -156,23 +240,220 @@
 
   function getTotal() {
     return lines.reduce((sum, line) => {
-      const resolved = resolve(line.itemId, line.variantId);
-      if (!resolved) return sum;
-      return sum + resolved.variant.price * line.quantity;
+      const unitPrice = getUnitPrice(line);
+      if (unitPrice === null) return sum;
+      return sum + unitPrice * line.quantity;
     }, 0);
   }
 
   function getLines() {
-    return lines.map((line) => ({ ...line }));
+    return lines.map((line) => ({ ...line, addonIds: [...line.addonIds] }));
   }
 
   function variantLabel(variant) {
     return variant.label ? ` (${variant.label})` : '';
   }
 
-  function createLineElement(line) {
+  function normalizePhoneDigits(value) {
+    let normalized = String(value).trim().replace(/[\s()\-–—−]/g, '');
+    if (normalized.startsWith('+')) normalized = normalized.slice(1);
+    return normalized;
+  }
+
+  function validateField(field, value) {
+    if (field === 'name') {
+      if (value.replace(/\s+/g, '').length < 2) {
+        return 'Укажите имя — не менее 2 символов.';
+      }
+      return '';
+    }
+    if (field === 'phone') {
+      if (!value.trim()) return 'Укажите телефон.';
+      const digits = normalizePhoneDigits(value);
+      if (!/^(?:9\d{9}|[78]\d{10})$/.test(digits)) {
+        return 'Укажите телефон: 10 цифр начиная с 9 или 11 цифр начиная с 7 или 8.';
+      }
+      return '';
+    }
+    if (field === 'address') {
+      if (!value.trim()) return 'Укажите адрес доставки.';
+      return '';
+    }
+    if (field === 'comment') {
+      if (value.length > 500) return 'Комментарий не должен превышать 500 символов.';
+      return '';
+    }
+    return '';
+  }
+
+  function setFieldError(field, message) {
+    const input = fieldInputs[field];
+    const errorElement = fieldErrors[field];
+    if (!input || !errorElement) return;
+    errorElement.textContent = message || '';
+    input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+
+  function getFulfillment() {
+    if (!orderForm) return 'pickup';
+    const checked = orderForm.querySelector('input[name="fulfillment"]:checked');
+    return checked && checked.value === 'delivery' ? 'delivery' : 'pickup';
+  }
+
+  function getFieldValue(field) {
+    const input = fieldInputs[field];
+    return input ? input.value : '';
+  }
+
+  function updateAddressVisibility() {
+    const isDelivery = getFulfillment() === 'delivery';
+    if (addressField) addressField.hidden = !isDelivery;
+    const addressInput = fieldInputs.address;
+    if (addressInput) {
+      addressInput.required = isDelivery;
+      if (isDelivery) addressInput.setAttribute('aria-required', 'true');
+      else addressInput.removeAttribute('aria-required');
+    }
+    if (!isDelivery) setFieldError('address', '');
+  }
+
+  function validateOrderForm() {
+    const fields = ['name', 'phone'];
+    if (getFulfillment() === 'delivery') fields.push('address');
+    fields.push('comment');
+
+    let firstInvalid = null;
+    fields.forEach((field) => {
+      const message = validateField(field, getFieldValue(field));
+      setFieldError(field, message);
+      if (message && !firstInvalid) firstInvalid = fieldInputs[field];
+    });
+
+    if (getFulfillment() !== 'delivery') setFieldError('address', '');
+    if (firstInvalid) {
+      firstInvalid.focus();
+      return false;
+    }
+    return true;
+  }
+
+  function getOrderLineText(line, index) {
     const resolved = resolve(line.itemId, line.variantId);
-    if (!resolved) return null;
+    const unitPrice = getUnitPrice(line);
+    if (!resolved || unitPrice === null) return '';
+
+    const details = [];
+    if (resolved.variant.label) details.push(resolved.variant.label);
+    const addonNames = line.addonIds.map(addonName).filter(Boolean);
+    if (addonNames.length) details.push(`добавки: ${addonNames.join(', ')}`);
+    const detailsText = details.length ? ` (${details.join('; ')})` : '';
+
+    return `${index + 1}. ${resolved.item.name}${detailsText} × ${line.quantity} — ${formatPrice(
+      unitPrice * line.quantity,
+    )}`;
+  }
+
+  function getOrderText() {
+    const config = window.STAMBUL_CONFIG || {};
+    const siteName =
+      typeof config.name === 'string' && config.name.trim() ? config.name.trim() : 'Стамбул';
+    const isDelivery = getFulfillment() === 'delivery';
+    const linesText = lines
+      .map((line, index) => getOrderLineText(line, index))
+      .filter(Boolean);
+
+    const textLines = [
+      `Заказ с сайта «${siteName}»`,
+      '',
+      'Состав:',
+      ...linesText,
+      '',
+      `Итого: ${formatPrice(getTotal())}`,
+      '',
+      `Получение: ${isDelivery ? 'доставка' : 'самовывоз'}`,
+      `Имя: ${getFieldValue('name').trim()}`,
+      `Телефон: ${getFieldValue('phone').trim()}`,
+    ];
+
+    if (isDelivery) textLines.push(`Адрес: ${getFieldValue('address').trim()}`);
+    const comment = getFieldValue('comment').trim();
+    if (comment) textLines.push(`Комментарий: ${comment}`);
+
+    return textLines.join('\n');
+  }
+
+  function openWhatsApp(orderText) {
+    const config = window.STAMBUL_CONFIG || {};
+    const digits = String(config.whatsapp || '').replace(/\D/g, '');
+    if (!digits) return false;
+    const url = `https://wa.me/${digits}?text=${encodeURIComponent(orderText)}`;
+    window.open(url, '_blank');
+    return true;
+  }
+
+  function createAddonPicker(line, description, index) {
+    const resolved = resolve(line.itemId, line.variantId);
+    if (!resolved || !supportsAddons(resolved.item)) return null;
+
+    const expanded = openAddonKey === lineKeyOf(line);
+    const selectedNames = line.addonIds.map(addonName).filter(Boolean);
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cart-line__addons';
+
+    const panelId = `cart-addons-${index}`;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'cart-line__addons-toggle';
+    toggle.dataset.cartAddonsToggle = '';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-controls', panelId);
+    toggle.setAttribute(
+      'aria-label',
+      selectedNames.length
+        ? `Добавки к позиции «${description}», выбрано: ${selectedNames.join(', ')}`
+        : `Добавки к позиции «${description}»`,
+    );
+    toggle.textContent = selectedNames.length ? `Добавки · ${selectedNames.length}` : 'Добавки';
+
+    const panel = document.createElement('div');
+    panel.className = 'cart-line__addons-panel';
+    panel.id = panelId;
+    panel.hidden = !expanded;
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', `Добавки к позиции «${description}»`);
+
+    addonItems.forEach((addon) => {
+      const variant = addon.variants[0];
+      const label = document.createElement('label');
+      label.className = 'cart-addon';
+
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'cart-addon__input';
+      input.dataset.cartAddon = addon.id;
+      input.checked = line.addonIds.includes(addon.id);
+
+      const name = document.createElement('span');
+      name.className = 'cart-addon__name';
+      name.textContent = addon.name;
+
+      const price = document.createElement('span');
+      price.className = 'cart-addon__price';
+      price.textContent = `+${formatPrice(variant.price)}`;
+
+      label.append(input, name, price);
+      panel.append(label);
+    });
+
+    wrapper.append(toggle, panel);
+    return wrapper;
+  }
+
+  function createLineElement(line, index) {
+    const resolved = resolve(line.itemId, line.variantId);
+    const unitPrice = getUnitPrice(line);
+    if (!resolved || unitPrice === null) return null;
     const { item, variant } = resolved;
     const description = `${item.name}${variantLabel(variant)}`;
 
@@ -180,6 +461,7 @@
     element.className = 'cart-line';
     element.dataset.itemId = line.itemId;
     element.dataset.variantId = line.variantId;
+    element.dataset.addonIds = line.addonIds.join(' ');
 
     const top = document.createElement('div');
     top.className = 'cart-line__top';
@@ -199,13 +481,22 @@
       variantElement.textContent = variant.label;
       meta.append(variantElement, document.createTextNode(' · '));
     }
-    const unitPrice = document.createElement('span');
-    unitPrice.className = 'cart-line__unit-price';
-    unitPrice.dataset.cartLineUnitPrice = '';
-    unitPrice.textContent = `${formatPrice(variant.price)} / шт.`;
-    meta.append(unitPrice);
+    const unitPriceElement = document.createElement('span');
+    unitPriceElement.className = 'cart-line__unit-price';
+    unitPriceElement.dataset.cartLineUnitPrice = '';
+    unitPriceElement.textContent = `${formatPrice(unitPrice)} / шт.`;
+    meta.append(unitPriceElement);
 
     info.append(name, meta);
+
+    const addonNames = line.addonIds.map(addonName).filter(Boolean);
+    if (addonNames.length) {
+      const addonsSummary = document.createElement('p');
+      addonsSummary.className = 'cart-line__addons-summary';
+      addonsSummary.dataset.cartLineAddons = '';
+      addonsSummary.textContent = `Добавки: ${addonNames.join(', ')}`;
+      info.append(addonsSummary);
+    }
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -247,10 +538,14 @@
     const lineSum = document.createElement('span');
     lineSum.className = 'cart-line__sum';
     lineSum.dataset.cartLineSum = '';
-    lineSum.textContent = formatPrice(variant.price * line.quantity);
+    lineSum.textContent = formatPrice(unitPrice * line.quantity);
 
     bottom.append(stepper, lineSum);
-    element.append(top, bottom);
+
+    const addonPicker = createAddonPicker(line, description, index);
+    element.append(top);
+    if (addonPicker) element.append(addonPicker);
+    element.append(bottom);
     return element;
   }
 
@@ -258,6 +553,10 @@
     const unitCount = getUnitCount();
     const total = getTotal();
     const isEmpty = lines.length === 0;
+
+    if (openAddonKey && !lines.some((line) => lineKeyOf(line) === openAddonKey)) {
+      openAddonKey = null;
+    }
 
     if (countElement) {
       countElement.textContent = unitCount > 0 ? String(unitCount) : '';
@@ -272,8 +571,30 @@
     if (content) content.hidden = isEmpty;
 
     if (itemsList) {
-      const lineElements = lines.map(createLineElement).filter(Boolean);
+      const lineElements = lines.map((line, index) => createLineElement(line, index)).filter(Boolean);
       itemsList.replaceChildren(...lineElements);
+    }
+
+    if (previewItems) {
+      const previewElements = lines
+        .map((line, index) => {
+          const text = getOrderLineText(line, index);
+          if (!text) return null;
+          const item = document.createElement('li');
+          item.className = 'order-preview__item';
+          item.textContent = text;
+          return item;
+        })
+        .filter(Boolean);
+      previewItems.replaceChildren(...previewElements);
+    }
+
+    if (formSlot && orderForm) {
+      if (isEmpty) {
+        if (orderForm.isConnected) orderForm.remove();
+      } else if (orderForm.parentElement !== formSlot) {
+        formSlot.replaceChildren(orderForm);
+      }
     }
 
     if (totalValue) totalValue.textContent = isEmpty ? '' : formatPrice(total);
@@ -298,11 +619,12 @@
   function addItem(itemId, variantId) {
     if (!resolve(itemId, variantId)) return false;
 
-    const index = findLineIndex(itemId, variantId);
+    const addonIds = [];
+    const index = findLineIndex(itemId, variantId, addonIds);
     if (index >= 0) {
       lines[index].quantity += 1;
     } else {
-      lines.push({ itemId, variantId, quantity: 1 });
+      lines.push({ itemId, variantId, addonIds, quantity: 1 });
     }
 
     saveLines();
@@ -366,6 +688,7 @@
   function close() {
     if (!isOpen || !root) return;
     isOpen = false;
+    openAddonKey = null;
 
     root.hidden = true;
     document.documentElement.style.overflow = previousHtmlOverflow;
@@ -387,13 +710,35 @@
   function clearCart() {
     if (lines.length === 0) return;
     lines = [];
+    openAddonKey = null;
     saveLines();
     render();
     if (isOpen) focusDrawerTarget(toMenuLink);
   }
 
-  function applyLineAction(action, itemId, variantId) {
-    const index = findLineIndex(itemId, variantId);
+  function getLineData(lineElement) {
+    return {
+      itemId: lineElement.dataset.itemId || '',
+      variantId: lineElement.dataset.variantId || '',
+      addonIds: (lineElement.dataset.addonIds || '').split(/\s+/).filter(Boolean),
+    };
+  }
+
+  function findLineElement(itemId, variantId, addonIds) {
+    if (!itemsList) return null;
+    const addonAttr = addonIds.join(' ');
+    return (
+      Array.from(itemsList.querySelectorAll('.cart-line')).find(
+        (element) =>
+          element.dataset.itemId === itemId &&
+          element.dataset.variantId === variantId &&
+          (element.dataset.addonIds || '') === addonAttr,
+      ) || null
+    );
+  }
+
+  function applyLineAction(action, itemId, variantId, addonIds) {
+    const index = findLineIndex(itemId, variantId, addonIds);
     if (index === -1) return;
 
     let focusAction = action;
@@ -433,11 +778,70 @@
       return;
     }
 
-    const selector =
-      `.cart-line[data-item-id="${itemId}"][data-variant-id="${variantId}"] ` +
-      `[data-cart-action="${focusAction}"]`;
-    const target = (itemsList && itemsList.querySelector(selector)) || closeButton || drawer;
+    const lineElement = findLineElement(itemId, variantId, addonIds);
+    const target = lineElement
+      ? lineElement.querySelector(`[data-cart-action="${focusAction}"]`)
+      : closeButton || drawer;
     if (target) target.focus({ preventScroll: true });
+  }
+
+  function toggleAddons(lineElement) {
+    const { itemId, variantId, addonIds } = getLineData(lineElement);
+    if (findLineIndex(itemId, variantId, addonIds) === -1) return;
+
+    const key = lineKey(itemId, variantId, addonIds);
+    openAddonKey = openAddonKey === key ? null : key;
+    render();
+
+    const updatedLine = findLineElement(itemId, variantId, addonIds);
+    const toggle = updatedLine ? updatedLine.querySelector('[data-cart-addons-toggle]') : null;
+    if (toggle) toggle.focus({ preventScroll: true });
+  }
+
+  function applyAddonChange(checkbox) {
+    const lineElement = checkbox.closest('.cart-line');
+    if (!lineElement) return;
+
+    const { itemId, variantId, addonIds: currentAddonIds } = getLineData(lineElement);
+    const index = findLineIndex(itemId, variantId, currentAddonIds);
+    if (index === -1) return;
+
+    const resolved = resolve(itemId, variantId);
+    if (!resolved || !supportsAddons(resolved.item)) return;
+
+    const addonId = checkbox.dataset.cartAddon;
+    if (!addonId || !addonById.has(addonId)) return;
+
+    const nextAddonIds = normalizeAddonIds(
+      checkbox.checked
+        ? [...currentAddonIds, addonId]
+        : currentAddonIds.filter((id) => id !== addonId),
+    );
+    if (nextAddonIds.join(',') === currentAddonIds.join(',')) return;
+
+    const currentLine = lines[index];
+    const remaining = lines.filter((_, lineIndex) => lineIndex !== index);
+    const mergedLine = remaining.find(
+      (line) => lineKeyOf(line) === lineKey(itemId, variantId, nextAddonIds),
+    );
+
+    if (mergedLine) {
+      mergedLine.quantity += currentLine.quantity;
+      lines = remaining;
+    } else {
+      currentLine.addonIds = nextAddonIds;
+    }
+
+    openAddonKey = lineKey(itemId, variantId, nextAddonIds);
+    saveLines();
+    render();
+
+    const updatedLine = findLineElement(itemId, variantId, nextAddonIds);
+    if (!updatedLine) return;
+    const targetCheckbox = Array.from(updatedLine.querySelectorAll('[data-cart-addon]')).find(
+      (input) => input.dataset.cartAddon === addonId,
+    );
+    if (targetCheckbox) targetCheckbox.focus({ preventScroll: true });
   }
 
   function handleDocumentClick(event) {
@@ -480,17 +884,31 @@
       return;
     }
 
+    const addonsToggle = event.target.closest('[data-cart-addons-toggle]');
+    if (addonsToggle) {
+      const lineElement = addonsToggle.closest('.cart-line');
+      if (!lineElement) return;
+      event.preventDefault();
+      toggleAddons(lineElement);
+      return;
+    }
+
     const actionButton = event.target.closest('[data-cart-action]');
     if (actionButton) {
       const lineElement = actionButton.closest('.cart-line');
       if (!lineElement) return;
       event.preventDefault();
-      applyLineAction(
-        actionButton.dataset.cartAction,
-        lineElement.dataset.itemId,
-        lineElement.dataset.variantId,
-      );
+      const { itemId, variantId, addonIds } = getLineData(lineElement);
+      applyLineAction(actionButton.dataset.cartAction, itemId, variantId, addonIds);
     }
+  }
+
+  function handleDocumentChange(event) {
+    if (!isOpen) return;
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (!target.matches('[data-cart-addon]')) return;
+    applyAddonChange(target);
   }
 
   function handleKeydown(event) {
@@ -526,7 +944,36 @@
     }
   }
 
+  if (orderForm) {
+    orderForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (lines.length === 0) return;
+      if (!validateOrderForm()) return;
+      openWhatsApp(getOrderText());
+    });
+
+    orderForm.addEventListener('change', (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.name === 'fulfillment') {
+        updateAddressVisibility();
+      }
+    });
+
+    orderForm.addEventListener('input', (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+      const field = target.name;
+      if (!fieldInputs[field] || fieldInputs[field] !== target) return;
+      if (field === 'address' && getFulfillment() !== 'delivery') return;
+      if (target.getAttribute('aria-invalid') !== 'true') return;
+      if (!validateField(field, target.value)) setFieldError(field, '');
+    });
+
+    updateAddressVisibility();
+  }
+
   document.addEventListener('click', handleDocumentClick);
+  document.addEventListener('change', handleDocumentChange);
   document.addEventListener('keydown', handleKeydown);
 
   render();

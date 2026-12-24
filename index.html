@@ -223,7 +223,7 @@
           <div class="addons__content">
             <p class="addons__kicker">Добавки</p>
             <h2 class="addons__title" id="addons-title">Сделай по-своему</h2>
-            <p class="addons__lead">Выберите добавку к заказу.</p>
+            <p class="addons__lead">Добавляйте к любой позиции в корзине — отдельно для каждой.</p>
             <ul class="addons__list" data-addons-list></ul>
           </div>
           <div class="addons__media">
@@ -339,9 +339,17 @@
         <div class="cart-content" data-cart-content hidden>
           <ul class="cart-lines" data-cart-items aria-label="Состав корзины"></ul>
 
-          <div class="cart-summary">
-            <span class="cart-summary__label">Итого</span>
-            <span class="cart-summary__value" data-cart-total></span>
+          <div class="cart-checkout">
+            <div class="cart-form-slot" data-cart-form-slot></div>
+
+            <aside class="order-preview" data-order-preview aria-labelledby="order-preview-title">
+              <h3 class="order-preview__title" id="order-preview-title">Состав заказа</h3>
+              <ol class="order-preview__items" data-order-preview-items></ol>
+              <p class="order-preview__total">
+                <span class="order-preview__total-label">Итого:</span>
+                <span class="order-preview__total-value" data-cart-total></span>
+              </p>
+            </aside>
           </div>
 
           <div class="cart-drawer__controls">
@@ -351,6 +359,50 @@
       </div>
     </div>
   </div>
+
+  <template id="order-form-template">
+    <form class="order-form" data-order-form novalidate>
+      <fieldset class="order-form__group">
+        <legend class="order-form__legend">Способ получения</legend>
+        <div class="order-form__modes">
+          <label class="order-form__mode">
+            <input class="order-form__radio" type="radio" name="fulfillment" value="pickup" checked>
+            <span>Самовывоз</span>
+          </label>
+          <label class="order-form__mode">
+            <input class="order-form__radio" type="radio" name="fulfillment" value="delivery">
+            <span>Доставка</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="order-form__field">
+        <label class="order-form__label" for="order-name">Имя</label>
+        <input class="order-form__input" id="order-name" name="name" type="text" autocomplete="name" required aria-describedby="order-name-error">
+        <p class="order-form__error" id="order-name-error" data-error-for="name" aria-live="polite"></p>
+      </div>
+
+      <div class="order-form__field">
+        <label class="order-form__label" for="order-phone">Телефон</label>
+        <input class="order-form__input" id="order-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 900 123-45-67" required aria-describedby="order-phone-error">
+        <p class="order-form__error" id="order-phone-error" data-error-for="phone" aria-live="polite"></p>
+      </div>
+
+      <div class="order-form__field" data-address-field hidden>
+        <label class="order-form__label" for="order-address">Адрес</label>
+        <input class="order-form__input" id="order-address" name="address" type="text" autocomplete="street-address" aria-describedby="order-address-error">
+        <p class="order-form__error" id="order-address-error" data-error-for="address" aria-live="polite"></p>
+      </div>
+
+      <div class="order-form__field">
+        <label class="order-form__label" for="order-comment">Комментарий</label>
+        <textarea class="order-form__input order-form__textarea" id="order-comment" name="comment" rows="3" maxlength="500" aria-describedby="order-comment-error"></textarea>
+        <p class="order-form__error" id="order-comment-error" data-error-for="comment" aria-live="polite"></p>
+      </div>
+
+      <button class="btn btn--primary order-form__submit" type="submit" data-send-whatsapp>Отправить в WhatsApp</button>
+    </form>
+  </template>
 
   <div class="toast" data-toast role="status" aria-live="polite" aria-atomic="true"></div>
 
