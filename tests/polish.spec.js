@@ -17,12 +17,58 @@ const {
 
 const ROOT = path.resolve(__dirname, '..');
 const INDEX_FILE_URL = pathToFileURL(path.join(ROOT, 'index.html')).href;
+const MIN_TOUCH_TARGET = 44;
+const MAX_TAB_STEPS = 40;
 
 function isMobile(page) {
   return page.viewportSize().width <= 768;
 }
 
-async function expectWithinViewport(locator, label, minSize = 0) {
+function parseCssColor(value) {
+  const match = value.match(/rgba?\(([^)]+)\)/);
+  if (!match) return null;
+  const parts = match[1]
+    .split(/[ ,/]+/)
+    .filter(Boolean)
+    .map(Number);
+  return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] === undefined ? 1 : parts[3] };
+}
+
+function blendColor(foreground, background) {
+  return {
+    r: foreground.r * foreground.a + background.r * (1 - foreground.a),
+    g: foreground.g * foreground.a + background.g * (1 - foreground.a),
+    b: foreground.b * foreground.a + background.b * (1 - foreground.a),
+    a: 1,
+  };
+}
+
+function relativeLuminance(color) {
+  const channel = (value) => {
+    const normalized = value / 255;
+    return normalized <= 0.03928
+      ? normalized / 12.92
+      : Math.pow((normalized + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+}
+
+function contrastRatio(first, second) {
+  const l1 = relativeLuminance(first);
+  const l2 = relativeLuminance(second);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function resolveBackground(layerValues) {
+  let background = { r: 11, g: 11, b: 12, a: 1 };
+  const layers = layerValues.map(parseCssColor).filter(Boolean);
+  for (let index = layers.length - 1; index >= 0; index -= 1) {
+    background = blendColor(layers[index], background);
+  }
+  return background;
+}
+
+async function expectWithinViewport(locator, label, minSize) {
   const viewport = locator.page().viewportSize();
   const box = await locator.boundingBox();
   expect(box, `${label}: должен иметь размеры`).not.toBeNull();
@@ -30,68 +76,68 @@ async function expectWithinViewport(locator, label, minSize = 0) {
   expect(box.x + box.width, `${label}: не должен выходить за правый край`).toBeLessThanOrEqual(
     viewport.width + 1,
   );
-  if (minSize > 0) {
-    expect(box.width, `${label}: ширина для нажатия`).toBeGreaterThanOrEqual(minSize);
-    expect(box.height, `${label}: высота для нажатия`).toBeGreaterThanOrEqual(minSize);
-  }
+  expect(box.width, `${label}: ширина для нажатия`).toBeGreaterThanOrEqual(minSize);
+  expect(box.height, `${label}: высота для нажатия`).toBeGreaterThanOrEqual(minSize);
 }
 
 async function readFocusIndicator(locator) {
-  return locator.evaluate((element) => {
-    const parseColor = (value) => {
-      const match = value.match(/rgba?\(([^)]+)\)/);
-      if (!match) return null;
-      const parts = match[1]
-        .split(/[ ,/]+/)
-        .filter(Boolean)
-        .map(Number);
-      return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] === undefined ? 1 : parts[3] };
-    };
-    const blend = (foreground, background) => ({
-      r: foreground.r * foreground.a + background.r * (1 - foreground.a),
-      g: foreground.g * foreground.a + background.g * (1 - foreground.a),
-      b: foreground.b * foreground.a + background.b * (1 - foreground.a),
-      a: 1,
-    });
-    const luminance = (color) => {
-      const channel = (value) => {
-        const normalized = value / 255;
-        return normalized <= 0.03928
-          ? normalized / 12.92
-          : Math.pow((normalized + 0.055) / 1.055, 2.4);
-      };
-      return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
-    };
-    const contrast = (first, second) => {
-      const l1 = luminance(first);
-      const l2 = luminance(second);
-      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-    };
-
-    let background = { r: 11, g: 11, b: 12, a: 1 };
-    const layers = [];
+  const raw = await locator.evaluate((element) => {
+    const backgroundLayers = [];
     let ancestor = element.parentElement;
     while (ancestor) {
-      const color = parseColor(getComputedStyle(ancestor).backgroundColor);
-      if (color && color.a > 0) {
-        layers.push(color);
-        if (color.a === 1) break;
-      }
+      const color = getComputedStyle(ancestor).backgroundColor;
+      if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') backgroundLayers.push(color);
       ancestor = ancestor.parentElement;
-    }
-    for (let index = layers.length - 1; index >= 0; index -= 1) {
-      background = blend(layers[index], background);
     }
 
     const style = getComputedStyle(element);
-    const outlineColor = parseColor(style.outlineColor) || { r: 0, g: 0, b: 0, a: 0 };
-    const outline = blend(outlineColor, background);
+    const outlineWidth = Number.parseFloat(style.outlineWidth) || 0;
+    const outlineOffset = Number.parseFloat(style.outlineOffset) || 0;
+    const rect = element.getBoundingClientRect();
+    const outer = {
+      left: rect.left - outlineOffset - outlineWidth,
+      right: rect.right + outlineOffset + outlineWidth,
+      top: rect.top - outlineOffset - outlineWidth,
+      bottom: rect.bottom + outlineOffset + outlineWidth,
+    };
+    let clippedBy = null;
+    let clipAncestor = element.parentElement;
+    while (clipAncestor && clipAncestor !== document.body) {
+      const ancestorStyle = getComputedStyle(clipAncestor);
+      const clipsX = ancestorStyle.overflowX !== 'visible';
+      const clipsY = ancestorStyle.overflowY !== 'visible';
+      if (clipsX || clipsY) {
+        const clipRect = clipAncestor.getBoundingClientRect();
+        if (
+          (clipsX && (outer.left < clipRect.left - 0.5 || outer.right > clipRect.right + 0.5)) ||
+          (clipsY && (outer.top < clipRect.top - 0.5 || outer.bottom > clipRect.bottom + 0.5))
+        ) {
+          clippedBy =
+            typeof clipAncestor.className === 'string'
+              ? clipAncestor.className
+              : clipAncestor.tagName;
+          break;
+        }
+      }
+      clipAncestor = clipAncestor.parentElement;
+    }
     return {
       outlineStyle: style.outlineStyle,
-      outlineWidth: Number.parseFloat(style.outlineWidth) || 0,
-      contrast: contrast(outline, background),
+      outlineWidth,
+      outlineColor: style.outlineColor,
+      backgroundLayers,
+      clippedBy,
     };
   });
+
+  const background = resolveBackground(raw.backgroundLayers);
+  const outlineColor = parseCssColor(raw.outlineColor) || { r: 0, g: 0, b: 0, a: 0 };
+  return {
+    outlineStyle: raw.outlineStyle,
+    outlineWidth: raw.outlineWidth,
+    contrast: contrastRatio(blendColor(outlineColor, background), background),
+    clippedBy: raw.clippedBy,
+  };
 }
 
 async function expectVisibleFocus(locator, label) {
@@ -99,14 +145,80 @@ async function expectVisibleFocus(locator, label) {
   expect(indicator.outlineStyle, `${label}: стиль обводки фокуса`).not.toBe('none');
   expect(indicator.outlineWidth, `${label}: толщина обводки фокуса`).toBeGreaterThanOrEqual(2);
   expect(indicator.contrast, `${label}: контраст обводки фокуса с фоном`).toBeGreaterThanOrEqual(3);
+  expect(
+    indicator.clippedBy,
+    `${label}: обводка фокуса не должна обрезаться контейнером`,
+  ).toBeNull();
 }
 
-async function focusByTab(page, predicate, maxSteps = 40) {
-  for (let step = 0; step < maxSteps; step += 1) {
+async function focusByTab(page, predicate) {
+  for (let step = 0; step < MAX_TAB_STEPS; step += 1) {
     await page.keyboard.press('Tab');
     if (await predicate()) return true;
   }
   return false;
+}
+
+async function auditContrast(page) {
+  const elements = await page.evaluate(() => {
+    const items = [];
+    for (const element of document.querySelectorAll('body *')) {
+      if (element.closest('svg, script, style, template, noscript')) continue;
+      if (element.closest('button:disabled, input:disabled, textarea:disabled, select:disabled')) {
+        continue;
+      }
+      const text = Array.from(element.childNodes)
+        .filter((node) => node.nodeType === 3)
+        .map((node) => node.textContent.trim())
+        .join(' ')
+        .trim();
+      if (!text) continue;
+      const style = getComputedStyle(element);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number.parseFloat(style.opacity) === 0
+      ) {
+        continue;
+      }
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+
+      const backgroundLayers = [];
+      let ancestor = element;
+      while (ancestor) {
+        const color = getComputedStyle(ancestor).backgroundColor;
+        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') backgroundLayers.push(color);
+        ancestor = ancestor.parentElement;
+      }
+      items.push({
+        tag: element.tagName,
+        className:
+          typeof element.className === 'string' ? element.className : element.className.baseVal,
+        text: text.slice(0, 70),
+        color: style.color,
+        backgroundLayers,
+      });
+    }
+    return items;
+  });
+
+  const problems = [];
+  for (const item of elements) {
+    const foreground = parseCssColor(item.color);
+    if (!foreground) continue;
+    const background = resolveBackground(item.backgroundLayers);
+    const ratio = contrastRatio(blendColor(foreground, background), background);
+    if (ratio < 4.5) {
+      problems.push({
+        tag: item.tag,
+        className: item.className,
+        text: item.text,
+        ratio: Number(ratio.toFixed(2)),
+      });
+    }
+  }
+  return problems;
 }
 
 test.describe('Адаптивность 360 px', () => {
@@ -151,15 +263,17 @@ test.describe('Адаптивность 360 px', () => {
 
     await checkHorizontalOverflow(page);
 
+    await expectWithinViewport(headerCart(page), 'кнопка Корзины в шапке (пустая)', MIN_TOUCH_TARGET);
+
     const addButtons = page.locator('[data-add-to-cart]:visible');
     const addButtonCount = await addButtons.count();
     expect(addButtonCount, 'на 360 px должны быть видимые кнопки добавления').toBeGreaterThan(0);
     for (let index = 0; index < addButtonCount; index += 1) {
-      await expectWithinViewport(addButtons.nth(index), `кнопка добавления №${index + 1}`, 44);
+      await expectWithinViewport(addButtons.nth(index), `кнопка добавления №${index + 1}`, MIN_TOUCH_TARGET);
     }
 
     const classicLarge = hitAddButton(page, 'Шаурма классическая', 'Большая');
-    await expectWithinViewport(classicLarge, 'кнопка «Шаурма классическая (Большая)»', 44);
+    await expectWithinViewport(classicLarge, 'кнопка «Шаурма классическая (Большая)»', MIN_TOUCH_TARGET);
     await classicLarge.click();
     await expect(headerCart(page).locator('[data-cart-count]')).toHaveText('1');
     await expect(headerCart(page).locator('[data-cart-sum]')).toHaveText(formatPrice(300));
@@ -199,12 +313,12 @@ test.describe('Адаптивность 360 px', () => {
       ['уменьшить количество', line.getByRole('button', { name: /Уменьшить/ })],
     ];
     for (const [label, button] of quantityButtons) {
-      await expectWithinViewport(button, label, 44);
+      await expectWithinViewport(button, label, MIN_TOUCH_TARGET);
     }
 
-    await expectWithinViewport(dialog.getByRole('button', { name: 'Закрыть корзину' }), 'закрытие корзины', 44);
-    await expectWithinViewport(line.getByRole('button', { name: /Удалить/ }), 'удаление строки', 44);
-    await expectWithinViewport(line.locator('[data-cart-addons-toggle]'), 'выбор добавок', 44);
+    await expectWithinViewport(dialog.getByRole('button', { name: 'Закрыть корзину' }), 'закрытие корзины', MIN_TOUCH_TARGET);
+    await expectWithinViewport(line.getByRole('button', { name: /Удалить/ }), 'удаление строки', MIN_TOUCH_TARGET);
+    await expectWithinViewport(line.locator('[data-cart-addons-toggle]'), 'выбор добавок', MIN_TOUCH_TARGET);
 
     const submitButtons = [
       'Отправить в Telegram',
@@ -212,7 +326,7 @@ test.describe('Адаптивность 360 px', () => {
       'Скопировать заказ',
     ];
     for (const name of submitButtons) {
-      await expectWithinViewport(dialog.getByRole('button', { name }), `кнопка «${name}»`, 44);
+      await expectWithinViewport(dialog.getByRole('button', { name }), `кнопка «${name}»`, MIN_TOUCH_TARGET);
     }
 
     const plus = line.getByRole('button', { name: /Увеличить/ });
@@ -264,6 +378,18 @@ test.describe('Клавиатура и видимый фокус', () => {
       await expect(navLinks.nth(index)).toBeFocused();
     }
 
+    const heroOrder = page.locator('#hero').getByRole('button', { name: 'Заказать' });
+    await page.keyboard.press('Tab');
+    await expect(heroOrder, 'Tab после последнего пункта меню должен выходить из шапки').toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(firstLink).toBeHidden();
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Tab');
+    await expect(firstLink).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toBeFocused();
@@ -274,9 +400,11 @@ test.describe('Клавиатура и видимый фокус', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Tab');
     await expect(firstLink).toBeFocused();
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toBeFocused();
+    await expect(page).toHaveURL(/#hits$/);
+    await expect(page.locator('#hits'), 'фокус переходит к выбранному разделу').toBeFocused();
+    await expect(firstLink).toBeHidden();
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
@@ -777,103 +905,14 @@ test.describe('Семантика, доступность и контент', ()
   test('контраст основного текста не ниже 4.5:1 на странице и в Корзине', async ({ page }) => {
     const issues = await openHome(page);
 
-    const auditContrast = () =>
-      page.evaluate(() => {
-        const parseColor = (value) => {
-          const match = value.match(/rgba?\(([^)]+)\)/);
-          if (!match) return null;
-          const parts = match[1]
-            .split(/[ ,/]+/)
-            .filter(Boolean)
-            .map(Number);
-          return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] === undefined ? 1 : parts[3] };
-        };
-        const blend = (foreground, background) => ({
-          r: foreground.r * foreground.a + background.r * (1 - foreground.a),
-          g: foreground.g * foreground.a + background.g * (1 - foreground.a),
-          b: foreground.b * foreground.a + background.b * (1 - foreground.a),
-          a: 1,
-        });
-        const luminance = (color) => {
-          const channel = (value) => {
-            const normalized = value / 255;
-            return normalized <= 0.03928
-              ? normalized / 12.92
-              : Math.pow((normalized + 0.055) / 1.055, 2.4);
-          };
-          return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
-        };
-        const contrast = (first, second) => {
-          const l1 = luminance(first);
-          const l2 = luminance(second);
-          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-        };
-        const effectiveBackground = (element) => {
-          let background = { r: 11, g: 11, b: 12, a: 1 };
-          const layers = [];
-          let node = element;
-          while (node && node.nodeType === 1) {
-            const color = parseColor(getComputedStyle(node).backgroundColor);
-            if (color && color.a > 0) {
-              layers.push(color);
-              if (color.a === 1) break;
-            }
-            node = node.parentElement;
-          }
-          for (let index = layers.length - 1; index >= 0; index -= 1) {
-            background = blend(layers[index], background);
-          }
-          return background;
-        };
-
-        const problems = [];
-        const elements = Array.from(document.querySelectorAll('body *'));
-        for (const element of elements) {
-          if (element.closest('svg, script, style, template, noscript')) continue;
-          if (element.closest('button:disabled, input:disabled, textarea:disabled, select:disabled')) {
-            continue;
-          }
-          const text = Array.from(element.childNodes)
-            .filter((node) => node.nodeType === 3)
-            .map((node) => node.textContent.trim())
-            .join(' ')
-            .trim();
-          if (!text) continue;
-          const style = getComputedStyle(element);
-          if (
-            style.display === 'none' ||
-            style.visibility === 'hidden' ||
-            Number.parseFloat(style.opacity) === 0
-          ) {
-            continue;
-          }
-          const rect = element.getBoundingClientRect();
-          if (rect.width === 0 || rect.height === 0) continue;
-          const foreground = parseColor(style.color);
-          if (!foreground) continue;
-          const background = effectiveBackground(element);
-          const ratio = contrast(blend(foreground, background), background);
-          if (ratio < 4.5) {
-            problems.push({
-              tag: element.tagName,
-              className:
-                typeof element.className === 'string' ? element.className : element.className.baseVal,
-              text: text.slice(0, 70),
-              ratio: Number(ratio.toFixed(2)),
-            });
-          }
-        }
-        return problems;
-      });
-
-    const pageProblems = await auditContrast();
+    const pageProblems = await auditContrast(page);
     expect(pageProblems, `низкий контраст на странице: ${JSON.stringify(pageProblems)}`).toEqual([]);
 
     await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
     await expect(page.locator('[data-toast]')).toHaveText('Добавлено в корзину');
     await page.mouse.move(0, 0);
     await page.waitForTimeout(250);
-    const toastProblems = await auditContrast();
+    const toastProblems = await auditContrast(page);
     expect(toastProblems, `низкий контраст уведомления: ${JSON.stringify(toastProblems)}`).toEqual(
       [],
     );
@@ -883,7 +922,7 @@ test.describe('Семантика, доступность и контент', ()
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Скопировать заказ' }).click();
     await expect(dialog.locator('[data-error-for="name"]')).toHaveText(/имя/i);
-    const cartProblems = await auditContrast();
+    const cartProblems = await auditContrast(page);
     expect(cartProblems, `низкий контраст в Корзине: ${JSON.stringify(cartProblems)}`).toEqual([]);
 
     expect(issues.consoleErrors).toEqual([]);

@@ -153,6 +153,11 @@ button {
   outline-offset: 3px;
 }
 
+main section:focus,
+body > footer:focus {
+  outline: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -246,7 +251,9 @@ button {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  min-width: 44px;
   min-height: 46px;
   padding: 0 12px;
   border: 1px solid var(--line-yellow);
@@ -1056,6 +1063,11 @@ button {
 
 .menu-accordion__trigger:hover {
   color: var(--yellow);
+}
+
+.menu-accordion__trigger:focus-visible {
+  border-radius: 16px;
+  outline-offset: -4px;
 }
 
 .menu-accordion__trigger[aria-expanded='true'] {
@@ -2279,11 +2291,6 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html,
-  body {
-    scroll-behavior: auto !important;
-  }
-
   *,
   *::before,
   *::after {

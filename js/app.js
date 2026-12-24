@@ -321,6 +321,7 @@
     if (!toggle || !nav) return;
 
     const header = toggle.closest('.site-header');
+    const navParent = nav.parentElement;
     const desktopQuery = window.matchMedia('(min-width: 769px)');
 
     function isOpen() {
@@ -333,21 +334,26 @@
       nav.classList.toggle('is-open', open);
     }
 
+    function placeNav() {
+      // В мобильной разметке меню идёт сразу после бургера, чтобы Tab попадал в него.
+      if (desktopQuery.matches) navParent.prepend(nav);
+      else toggle.after(nav);
+    }
+
     toggle.addEventListener('click', () => {
       setOpen(!isOpen());
     });
 
-    toggle.addEventListener('keydown', (event) => {
-      if (event.key !== 'Tab' || event.shiftKey || !isOpen()) return;
-      const firstLink = nav.querySelector('a[href], button:not([disabled])');
-      if (!firstLink) return;
-      // Меню в DOM идёт раньше кнопки-бургера, поэтому переводим фокус в него вручную.
-      event.preventDefault();
-      firstLink.focus();
-    });
-
     nav.addEventListener('click', (event) => {
-      if (event.target.closest('a')) setOpen(false);
+      const link = event.target instanceof Element ? event.target.closest('a') : null;
+      if (!link) return;
+      setOpen(false);
+      const href = link.getAttribute('href') || '';
+      if (!href.startsWith('#') || href.length < 2) return;
+      const target = document.getElementById(href.slice(1));
+      if (!target) return;
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
     });
 
     if (header) {
@@ -373,7 +379,10 @@
 
     desktopQuery.addEventListener('change', (event) => {
       if (event.matches) setOpen(false);
+      placeNav();
     });
+
+    placeNav();
   }
 
   applyConfig();
