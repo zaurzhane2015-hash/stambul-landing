@@ -3,7 +3,8 @@
 /*
  * Корзина и оформление заказа: состояние (позиция + вариант + добавки + количество),
  * сохранение в localStorage, выдвижная панель-модалка, форма оформления,
- * валидация, предпросмотр состава и отправка текста заказа в WhatsApp.
+ * валидация, предпросмотр состава, отправка Текста заказа в Telegram и WhatsApp,
+ * копирование в буфер обмена и запасные сценарии.
  *
  * Добавки — часть конкретной строки Корзины: они не добавляются отдельными
  * позициями, хранятся в addonIds строки и входят в цену за штуку.
@@ -354,19 +355,21 @@
     )}`;
   }
 
+  function getConfig() {
+    return window.STAMBUL_CONFIG || {};
+  }
+
   function getSiteName() {
-    const config = window.STAMBUL_CONFIG || {};
+    const config = getConfig();
     return typeof config.name === 'string' && config.name.trim() ? config.name.trim() : 'Стамбул';
   }
 
   function getWhatsAppDigits() {
-    const config = window.STAMBUL_CONFIG || {};
-    return String(config.whatsapp || '').replace(/\D/g, '');
+    return String(getConfig().whatsapp || '').replace(/\D/g, '');
   }
 
   function getTelegramUsername() {
-    const config = window.STAMBUL_CONFIG || {};
-    return String(config.telegramUsername || '').trim().replace(/^@+/, '');
+    return String(getConfig().telegramUsername || '').trim().replace(/^@+/, '');
   }
 
   function getOrderText() {
@@ -396,8 +399,26 @@
     return textLines.join('\n');
   }
 
+  const MANUAL_COPY_MESSAGE =
+    'Не удалось скопировать автоматически — выделите текст заказа и скопируйте его вручную (Ctrl+C или ⌘C).';
+
+  const TELEGRAM = {
+    label: 'Telegram',
+    getRecipient: getTelegramUsername,
+    buildUrl: (username, orderText) =>
+      `https://t.me/${encodeURIComponent(username)}?text=${encodeURIComponent(orderText)}`,
+  };
+
+  const WHATSAPP = {
+    label: 'WhatsApp',
+    getRecipient: getWhatsAppDigits,
+    buildUrl: (digits, orderText) =>
+      `https://wa.me/${digits}?text=${encodeURIComponent(orderText)}`,
+  };
+
   function setOrderStatus(message) {
     if (!statusElement) return;
+    if (!message && !statusElement.textContent) return;
     if (statusElement.textContent === message) {
       statusElement.textContent = '';
       void statusElement.offsetWidth;
@@ -410,12 +431,22 @@
     if (manualCopyText) manualCopyText.value = '';
   }
 
+  function resetOrderFeedback() {
+    hideManualCopy();
+    setOrderStatus('');
+  }
+
   function showManualCopy(orderText) {
     if (!manualCopyBlock || !manualCopyText) return;
     manualCopyBlock.hidden = false;
     manualCopyText.value = orderText;
     manualCopyText.focus({ preventScroll: true });
     manualCopyText.select();
+  }
+
+  function showCopyFailure(orderText, message) {
+    setOrderStatus(message);
+    showManualCopy(orderText);
   }
 
   function fallbackCopyText(text) {
@@ -455,55 +486,45 @@
 
   async function copyForUnconfiguredMessenger(messenger, orderText) {
     const copied = await copyToClipboard(orderText);
-    if (copied) {
-      setOrderStatus(
-        `${messenger} ещё не подключён. Текст заказа скопирован — отправьте его в чат «${getSiteName()}» в ${messenger}`,
-      );
+    if (!copied) {
+      showCopyFailure(orderText, `${messenger} ещё не подключён. ${MANUAL_COPY_MESSAGE}`);
       return;
     }
     setOrderStatus(
-      `${messenger} ещё не подключён. Не удалось скопировать автоматически — выделите текст заказа и скопируйте его вручную.`,
+      `${messenger} ещё не подключён. Текст заказа скопирован — отправьте его в чат «${getSiteName()}» в ${messenger}`,
     );
-    showManualCopy(orderText);
   }
 
-  async function sendTelegram(orderText) {
-    const username = getTelegramUsername();
-    if (!username) {
-      await copyForUnconfiguredMessenger('Telegram', orderText);
+  async function sendOrderToMessenger(messenger, orderText) {
+    const recipient = messenger.getRecipient();
+    if (!recipient) {
+      await copyForUnconfiguredMessenger(messenger.label, orderText);
       return;
     }
-    const url = `https://t.me/${encodeURIComponent(username)}?text=${encodeURIComponent(orderText)}`;
-    window.open(url, '_blank');
+    window.open(messenger.buildUrl(recipient, orderText), '_blank', 'noopener');
   }
 
-  async function sendWhatsApp(orderText) {
-    const digits = getWhatsAppDigits();
-    if (!digits) {
-      await copyForUnconfiguredMessenger('WhatsApp', orderText);
-      return;
-    }
-    const url = `https://wa.me/${digits}?text=${encodeURIComponent(orderText)}`;
-    window.open(url, '_blank');
+  function sendTelegram(orderText) {
+    return sendOrderToMessenger(TELEGRAM, orderText);
+  }
+
+  function sendWhatsApp(orderText) {
+    return sendOrderToMessenger(WHATSAPP, orderText);
   }
 
   async function copyOrder(orderText) {
     const copied = await copyToClipboard(orderText);
-    if (copied) {
-      setOrderStatus('');
-      showToast('Заказ скопирован');
+    if (!copied) {
+      showCopyFailure(orderText, MANUAL_COPY_MESSAGE);
       return;
     }
-    setOrderStatus(
-      'Не удалось скопировать автоматически. Выделите текст заказа и скопируйте его вручную (Ctrl+C или ⌘C).',
-    );
-    showManualCopy(orderText);
+    setOrderStatus('');
+    showToast('Заказ скопирован');
   }
 
   function runOrderAction(action) {
     if (!orderForm || lines.length === 0) return;
-    hideManualCopy();
-    setOrderStatus('');
+    resetOrderFeedback();
     if (!validateOrderForm()) return;
     return action(getOrderText());
   }
@@ -675,10 +696,7 @@
       openAddonKey = null;
     }
 
-    if (isEmpty) {
-      hideManualCopy();
-      setOrderStatus('');
-    }
+    if (isEmpty) resetOrderFeedback();
 
     if (countElement) {
       countElement.textContent = unitCount > 0 ? String(unitCount) : '';
@@ -1086,7 +1104,7 @@
     orderForm.addEventListener('change', (event) => {
       const target = event.target;
       if (target instanceof HTMLInputElement && target.name === 'fulfillment') {
-        if (manualCopyBlock && !manualCopyBlock.hidden) hideManualCopy();
+        resetOrderFeedback();
         updateAddressVisibility();
       }
     });
@@ -1096,7 +1114,7 @@
       if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
       const field = target.name;
       if (!fieldInputs[field] || fieldInputs[field] !== target) return;
-      if (manualCopyBlock && !manualCopyBlock.hidden) hideManualCopy();
+      resetOrderFeedback();
       if (field === 'address' && getFulfillment() !== 'delivery') return;
       if (target.getAttribute('aria-invalid') !== 'true') return;
       if (!validateField(field, target.value)) setFieldError(field, '');

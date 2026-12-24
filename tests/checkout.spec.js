@@ -155,6 +155,29 @@ async function readClipboard(page) {
   return page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'));
 }
 
+function countPopups(context) {
+  const counter = { count: 0 };
+  context.on('page', () => {
+    counter.count += 1;
+  });
+  return counter;
+}
+
+const UNCONFIGURED_CHANNELS = [
+  {
+    name: 'Telegram',
+    configKey: 'telegramUsername',
+    buttonName: 'Отправить в Telegram',
+    fill: {},
+  },
+  {
+    name: 'WhatsApp',
+    configKey: 'whatsapp',
+    buttonName: 'Отправить в WhatsApp',
+    fill: { delivery: true, comment: 'без лука' },
+  },
+];
+
 function expectedWhatsAppUrl(text) {
   return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
 }
@@ -585,9 +608,14 @@ test.describe('Telegram, копирование и запасные сценар
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('.cart-line')).toHaveCount(3);
 
+    await orderField(dialog, 'Имя').fill('Пётр');
+    await expect(manual).toBeHidden();
+    await expect(status).toHaveText('');
+
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
   });
+
   test('настроенный Telegram открывает вкладку с эталонным Текстом заказа при доставке и комментарии', async ({
     page,
     context,
@@ -613,78 +641,44 @@ test.describe('Telegram, копирование и запасные сценар
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('пустой username Telegram: вкладка не открывается, Текст заказа копируется и показывается сообщение', async ({
-    page,
-    context,
-  }) => {
-    await overrideConfig(context, { telegramUsername: '' });
-    await stubTelegram(context);
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    const issues = await openHome(page);
-    const dialog = await openCartWithExampleOrder(page);
-    await fillOrderForm(dialog);
+  for (const channel of UNCONFIGURED_CHANNELS) {
+    test(`неподключённый ${channel.name}: вкладка не открывается, Текст заказа копируется и показывается сообщение`, async ({
+      page,
+      context,
+    }) => {
+      await overrideConfig(context, { [channel.configKey]: '' });
+      await stubTelegram(context);
+      await stubWhatsApp(context);
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      const issues = await openHome(page);
+      const dialog = await openCartWithExampleOrder(page);
+      await fillOrderForm(dialog, channel.fill);
+      const popups = countPopups(context);
 
-    let popupCount = 0;
-    context.on('page', () => {
-      popupCount += 1;
+      const status = dialog.locator('[data-order-status]');
+      await expect(status).toHaveAttribute('aria-live', 'polite');
+
+      const expected = expectedOrderText(channel.fill);
+      const initialRequests = issues.requests.length;
+      await dialog.getByRole('button', { name: channel.buttonName }).click();
+
+      await expect(status).toHaveText(
+        `${channel.name} ещё не подключён. Текст заказа скопирован — отправьте его в чат «${CONFIG.name}» в ${channel.name}`,
+      );
+      await expect.poll(() => readClipboard(page)).toBe(expected);
+      await page.waitForTimeout(100);
+      expect(popups.count, `вкладка ${channel.name} не должна открываться`).toBe(0);
+      expect(issues.requests.slice(initialRequests), 'копирование не должно порождать запросов').toEqual(
+        [],
+      );
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('.cart-line')).toHaveCount(3);
+      await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+
+      expect(issues.consoleErrors).toEqual([]);
+      expect(issues.failedRequests).toEqual([]);
     });
-
-    const status = dialog.locator('[data-order-status]');
-    await expect(status).toHaveAttribute('aria-live', 'polite');
-
-    const expected = expectedOrderText();
-    const initialRequests = issues.requests.length;
-    await dialog.getByRole('button', { name: 'Отправить в Telegram' }).click();
-
-    await expect(status).toHaveText(
-      `Telegram ещё не подключён. Текст заказа скопирован — отправьте его в чат «${CONFIG.name}» в Telegram`,
-    );
-    await expect.poll(() => readClipboard(page)).toBe(expected);
-    await page.waitForTimeout(100);
-    expect(popupCount, 'вкладка Telegram не должна открываться').toBe(0);
-    expect(issues.requests.slice(initialRequests), 'копирование не должно порождать запросов').toEqual(
-      [],
-    );
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.cart-line')).toHaveCount(3);
-    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
-
-    expect(issues.consoleErrors).toEqual([]);
-    expect(issues.failedRequests).toEqual([]);
-  });
-
-  test('пустой номер WhatsApp: вкладка не открывается, Текст заказа копируется и показывается сообщение', async ({
-    page,
-    context,
-  }) => {
-    await overrideConfig(context, { whatsapp: '' });
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    const issues = await openHome(page);
-    const dialog = await openCartWithExampleOrder(page);
-    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
-
-    let popupCount = 0;
-    context.on('page', () => {
-      popupCount += 1;
-    });
-
-    const status = dialog.locator('[data-order-status]');
-    await expect(status).toHaveAttribute('aria-live', 'polite');
-    await dialog.getByRole('button', { name: 'Отправить в WhatsApp' }).click();
-
-    await expect(status).toHaveText(
-      `WhatsApp ещё не подключён. Текст заказа скопирован — отправьте его в чат «${CONFIG.name}» в WhatsApp`,
-    );
-    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
-    await expect.poll(() => readClipboard(page)).toBe(expected);
-    await page.waitForTimeout(100);
-    expect(popupCount, 'вкладка WhatsApp не должна открываться').toBe(0);
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.cart-line')).toHaveCount(3);
-
-    expect(issues.consoleErrors).toEqual([]);
-    expect(issues.failedRequests).toEqual([]);
-  });
+  }
 
   test('username Telegram подставляется из конфигурации на лету; при самовывозе текст без адреса и комментария', async ({
     page,
@@ -727,10 +721,7 @@ test.describe('Telegram, копирование и запасные сценар
     const sentinel = 'не трогать буфер';
     await page.evaluate((value) => navigator.clipboard.writeText(value), sentinel);
 
-    let popupCount = 0;
-    context.on('page', () => {
-      popupCount += 1;
-    });
+    const popups = countPopups(context);
 
     for (const buttonName of ['Отправить в Telegram', 'Отправить в WhatsApp', 'Скопировать заказ']) {
       await dialog.getByRole('button', { name: buttonName }).click();
@@ -741,7 +732,7 @@ test.describe('Telegram, копирование и запасные сценар
       await expect(name).toHaveAttribute('aria-invalid', 'true');
       await expect(phone).toHaveAttribute('aria-invalid', 'true');
       await expect(name).toBeFocused();
-      expect(popupCount, `вкладка после «${buttonName}» не должна открываться`).toBe(0);
+      expect(popups.count, `вкладка после «${buttonName}» не должна открываться`).toBe(0);
       expect(await readClipboard(page), `буфер после «${buttonName}» не должен меняться`).toBe(
         sentinel,
       );
@@ -753,7 +744,7 @@ test.describe('Telegram, копирование и запасные сценар
     await expect(fieldError(dialog, 'phone')).toHaveText(/телефон/i);
     await expect(phone).toBeFocused();
     expect(await readClipboard(page)).toBe(sentinel);
-    expect(popupCount).toBe(0);
+    expect(popups.count).toBe(0);
 
     const status = dialog.locator('[data-order-status]');
     await expect(status).toHaveText('');
