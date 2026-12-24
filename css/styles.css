@@ -301,6 +301,17 @@ button {
   transform: translateY(-7px) rotate(-45deg);
 }
 
+@media (max-width: 900px) and (min-width: 769px) {
+  .site-nav__list {
+    gap: 0;
+  }
+
+  .site-nav__link {
+    padding: 0 10px;
+    font-size: 0.88rem;
+  }
+}
+
 @media (max-width: 768px) {
   .nav-toggle {
     display: inline-flex;
@@ -681,6 +692,15 @@ button {
   transform-origin: left center;
 }
 
+.section-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.6rem, 5.4vw, 4.4rem);
+  font-weight: 700;
+  line-height: 0.96;
+  text-transform: uppercase;
+}
+
 /* Хиты меню */
 
 .hits {
@@ -708,14 +728,8 @@ button {
 }
 
 .hits__title {
-  margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: clamp(2.6rem, 5.4vw, 4.4rem);
-  font-weight: 700;
-  line-height: 0.96;
   letter-spacing: 0.01em;
-  text-transform: uppercase;
 }
 
 .hits__all {
@@ -813,13 +827,7 @@ button {
 }
 
 .menu-section__title {
-  margin: 0;
   color: var(--text);
-  font-family: var(--font-display);
-  font-size: clamp(2.6rem, 5.4vw, 4.4rem);
-  font-weight: 700;
-  line-height: 0.96;
-  text-transform: uppercase;
 }
 
 .menu-accordion__list {
@@ -991,7 +999,6 @@ button {
   line-height: 1.2;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  transform: none;
 }
 
 .addons__title {
@@ -1084,13 +1091,9 @@ button {
 }
 
 .about__title {
-  margin: 0 0 14px;
+  margin-bottom: 14px;
   color: var(--ink);
-  font-family: var(--font-display);
   font-size: clamp(2.4rem, 4vw, 3.4rem);
-  font-weight: 700;
-  line-height: 0.96;
-  text-transform: uppercase;
 }
 
 .about__lead {
@@ -1183,12 +1186,6 @@ button {
   }
 }
 
-@media (max-width: 768px) {
-  .site-nav__link {
-    padding: 12px 14px;
-  }
-}
-
 @media (max-width: 700px) {
   .hits__head {
     flex-direction: column;
@@ -1253,17 +1250,6 @@ button {
     width: 108px;
     margin-top: 18px;
     transform: rotate(6deg);
-  }
-}
-
-@media (max-width: 900px) and (min-width: 769px) {
-  .site-nav__list {
-    gap: 0;
-  }
-
-  .site-nav__link {
-    padding: 0 10px;
-    font-size: 0.88rem;
   }
 }
 

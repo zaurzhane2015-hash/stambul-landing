@@ -1,6 +1,12 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
+const {
+  EXPECTED,
+  checkHorizontalOverflow,
+  openHome,
+  expectImageLoaded,
+} = require('./helpers');
 
 const NBSP = '\u00A0';
 
@@ -76,7 +82,6 @@ const MENU_REFERENCE = [
 ];
 
 const ALL_ITEMS = MENU_REFERENCE.flatMap((group) => group.items);
-expect(ALL_ITEMS.length).toBe(26);
 
 const EXPECTED_HITS = [
   { name: 'Шаурма классическая', price: formatFromPrice(250) },
@@ -100,60 +105,8 @@ const NAV_LINKS = [
   { text: 'Контакты', href: '#contacts', section: '#contacts' },
 ];
 
-const EXPECTED = {
-  title: 'Стамбул — шаурма в Адыгейске',
-  phoneDisplay: '+7 964 464-00-86',
-  phoneHref: 'tel:+79644640086',
-  address: 'Республика Адыгея, Адыгейск, проспект Ленина',
-  hours: 'пн–пт 10:00–22:00, сб–вс выходной',
-};
-
-function watchPage(page) {
-  const issues = { consoleErrors: [], failedRequests: [] };
-
-  page.on('console', (message) => {
-    if (message.type() === 'error') issues.consoleErrors.push(message.text());
-  });
-  page.on('pageerror', (error) => {
-    issues.consoleErrors.push(String(error && error.stack ? error.stack : error));
-  });
-  page.on('requestfailed', (request) => {
-    const failure = request.failure();
-    issues.failedRequests.push(
-      `${request.method()} ${request.url()} — ${failure ? failure.errorText : 'failed'}`,
-    );
-  });
-  page.on('response', (response) => {
-    if (response.status() >= 400) {
-      issues.failedRequests.push(`${response.status()} ${response.url()}`);
-    }
-  });
-
-  return issues;
-}
-
-async function openHome(page) {
-  const issues = watchPage(page);
-  await page.goto('/');
-  await page.waitForLoadState('load');
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-  });
-  return issues;
-}
-
 function isMobileProject(page) {
   return page.viewportSize().width <= 768;
-}
-
-async function checkHorizontalOverflow(page) {
-  const metrics = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(metrics.scrollWidth, `горизонтальная прокрутка: ${JSON.stringify(metrics)}`).toBeLessThanOrEqual(
-    metrics.clientWidth + 1,
-  );
 }
 
 async function waitForScrollSettle(page) {
@@ -201,15 +154,6 @@ async function expectSectionBelowHeader(page, sectionSelector) {
   expect(positions.bottom, `${sectionSelector} должен быть виден`).toBeGreaterThan(positions.headerBottom);
 }
 
-async function imageIsLoaded(locator) {
-  await locator.scrollIntoViewIfNeeded();
-  await expect
-    .poll(async () => locator.evaluate((image) => image.complete && image.naturalWidth > 0), {
-      message: 'изображение не загрузилось',
-    })
-    .toBe(true);
-}
-
 function checkLocalImageAttributes(info, label) {
   expect(info.src, `src у ${label}`).toBeTruthy();
   expect(info.src, `src у ${label} должен быть локальным`).not.toMatch(/^(https?:)?\/\//);
@@ -240,7 +184,7 @@ test.describe('Навигация по разделам', () => {
   });
 
   test('в hero есть кнопки «Смотреть меню» и «Заказать» с рабочими переходами', async ({ page }) => {
-    await openHome(page);
+    const issues = await openHome(page);
 
     const hero = page.locator('#hero');
     const viewMenu = hero.getByRole('link', { name: 'Смотреть меню' });
@@ -251,7 +195,6 @@ test.describe('Навигация по разделам', () => {
     await expect(viewMenu).toHaveAttribute('href', '#menu');
     await expect(order).toHaveAttribute('href', '#hits');
 
-    const issues = watchPage(page);
     await viewMenu.click();
     await expectSectionBelowHeader(page, '#menu');
 
@@ -328,6 +271,7 @@ test.describe('Навигация по разделам', () => {
 
 test.describe('Каталог меню', () => {
   test('единый набор данных содержит 5 категорий, 26 позиций, варианты и список хитов', async ({ page }) => {
+    expect(ALL_ITEMS.length).toBe(26);
     await openHome(page);
 
     const catalog = await page.evaluate(() => window.STAMBUL_MENU);
@@ -418,7 +362,7 @@ test.describe('Хиты меню', () => {
         height: element.getAttribute('height'),
       }));
       checkLocalImageAttributes(info, `фото «${expected.name}»`);
-      await imageIsLoaded(image);
+      await expectImageLoaded(image, info.src);
     }
 
     const viewAll = hits.getByRole('link', { name: 'Всё меню' });
@@ -589,7 +533,7 @@ test.describe('Добавки и О нас', () => {
       height: element.getAttribute('height'),
     }));
     checkLocalImageAttributes(info, 'фото блока «Добавки»');
-    await imageIsLoaded(image);
+    await expectImageLoaded(image, info.src);
     const box = await image.boundingBox();
     expect(box.width).toBeGreaterThanOrEqual(280);
 
@@ -638,7 +582,7 @@ test.describe('Добавки и О нас', () => {
 
     const showcaseText = await page
       .locator('#hits, #menu, #addons, #about')
-      .evaluateAll((elements) => elements.map((element) => element.innerText).join('\n'));
+      .evaluateAll((elements) => elements.map((element) => element.textContent).join('\n'));
 
     const forbidden = [
       /лучш/i,

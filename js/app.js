@@ -161,11 +161,11 @@
       const accordion = document.createElement('div');
       accordion.className = 'menu-accordion__list';
 
-      catalog.categories.forEach((category, index) => {
+      catalog.categories.forEach((category) => {
         const categoryItems = catalog.items.filter((item) => item.category === category.id);
         const triggerId = `menu-category-${category.id}`;
         const panelId = `menu-panel-${category.id}`;
-        const expanded = index === 0;
+        const expanded = category.id === 'shawarma';
 
         const wrapper = document.createElement('div');
         wrapper.className = 'menu-accordion__item';
@@ -256,7 +256,10 @@
       const list = document.querySelector('[data-addons-list]');
       if (!list) return;
 
-      const addonsItems = catalog.items.filter((item) => item.category === 'addons');
+      const addonsCategory = catalog.categories.find((category) => category.id === 'addons');
+      if (!addonsCategory) return;
+
+      const addonsItems = catalog.items.filter((item) => item.category === addonsCategory.id);
       const rows = addonsItems.map((item) => {
         const row = document.createElement('li');
         row.className = 'addons__item';
