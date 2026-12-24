@@ -449,10 +449,10 @@ test.describe('Конфигурация заведения', () => {
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('в конфигурации есть пустой @username Telegram с комментарием на русском', async () => {
+  test('в конфигурации есть временный @username Telegram и комментарий на русском', async () => {
     const configSource = fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8');
 
-    expect(configSource).toMatch(/telegramUsername\s*:\s*(''|"")/);
+    expect(configSource).toMatch(/telegramUsername\s*:\s*['"]chronos1231['"]/);
     expect(configSource).toMatch(/\/\/[^\n]*[А-Яа-яЁё][^\n]*/);
     expect(configSource).toMatch(/комментар|укажите|впишите|username/i);
     expect(configSource).toMatch(/phone\s*:/);

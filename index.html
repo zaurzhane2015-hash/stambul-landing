@@ -400,7 +400,17 @@
         <p class="order-form__error" id="order-comment-error" data-error-for="comment" aria-live="polite"></p>
       </div>
 
-      <button class="btn btn--primary order-form__submit" type="submit" data-send-whatsapp>Отправить в WhatsApp</button>
+      <div class="order-form__actions">
+        <button class="btn btn--primary order-form__action" type="submit" data-send-telegram>Отправить в Telegram</button>
+        <button class="btn btn--ghost order-form__action" type="button" data-send-whatsapp>Отправить в WhatsApp</button>
+        <button class="btn btn--text order-form__action" type="button" data-copy-order>Скопировать заказ</button>
+      </div>
+      <p class="order-form__status" data-order-status aria-live="polite" aria-atomic="true"></p>
+      <div class="order-form__manual" data-manual-copy hidden>
+        <label class="order-form__label" for="order-manual-copy">Текст заказа</label>
+        <textarea class="order-form__input order-form__textarea order-form__manual-text" id="order-manual-copy" data-manual-copy-text readonly rows="8"></textarea>
+        <p class="order-form__manual-hint">Скопируйте текст вручную: выделите его и нажмите Ctrl+C (⌘C).</p>
+      </div>
     </form>
   </template>
 

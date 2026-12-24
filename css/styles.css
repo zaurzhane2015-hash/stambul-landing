@@ -606,6 +606,20 @@ button {
   color: var(--text);
 }
 
+.btn--text {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.btn--text:hover {
+  background: transparent;
+  color: var(--yellow);
+}
+
 .btn__arrow {
   flex: 0 0 auto;
   width: 18px;
@@ -1940,9 +1954,44 @@ button {
   margin: 0;
 }
 
-.order-form__submit {
+.order-form__actions {
+  display: grid;
+  gap: 10px;
+}
+
+.order-form__action {
   width: 100%;
   min-height: 48px;
+}
+
+.order-form__status {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.order-form__status:not(:empty) {
+  padding: 12px 14px;
+  border: 1px solid var(--yellow);
+  border-radius: 10px;
+  background: rgba(var(--yellow-rgb), 0.1);
+}
+
+.order-form__manual {
+  display: grid;
+  gap: 8px;
+}
+
+.order-form__manual-text {
+  min-height: 160px;
+}
+
+.order-form__manual-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
 .order-preview {

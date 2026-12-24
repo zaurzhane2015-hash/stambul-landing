@@ -205,6 +205,9 @@
   const fieldErrors = {};
   const ORDER_FIELDS = ['name', 'phone', 'address', 'comment'];
   let addressField = null;
+  const statusElement = orderForm ? orderForm.querySelector('[data-order-status]') : null;
+  const manualCopyBlock = orderForm ? orderForm.querySelector('[data-manual-copy]') : null;
+  const manualCopyText = orderForm ? orderForm.querySelector('[data-manual-copy-text]') : null;
 
   if (orderForm) {
     ORDER_FIELDS.forEach((field) => {
@@ -351,10 +354,23 @@
     )}`;
   }
 
-  function getOrderText() {
+  function getSiteName() {
     const config = window.STAMBUL_CONFIG || {};
-    const siteName =
-      typeof config.name === 'string' && config.name.trim() ? config.name.trim() : 'Стамбул';
+    return typeof config.name === 'string' && config.name.trim() ? config.name.trim() : 'Стамбул';
+  }
+
+  function getWhatsAppDigits() {
+    const config = window.STAMBUL_CONFIG || {};
+    return String(config.whatsapp || '').replace(/\D/g, '');
+  }
+
+  function getTelegramUsername() {
+    const config = window.STAMBUL_CONFIG || {};
+    return String(config.telegramUsername || '').trim().replace(/^@+/, '');
+  }
+
+  function getOrderText() {
+    const siteName = getSiteName();
     const isDelivery = getFulfillment() === 'delivery';
     const linesText = lines
       .map((line, index) => getOrderLineText(line, index))
@@ -380,13 +396,116 @@
     return textLines.join('\n');
   }
 
-  function openWhatsApp(orderText) {
-    const config = window.STAMBUL_CONFIG || {};
-    const digits = String(config.whatsapp || '').replace(/\D/g, '');
-    if (!digits) return false;
+  function setOrderStatus(message) {
+    if (!statusElement) return;
+    if (statusElement.textContent === message) {
+      statusElement.textContent = '';
+      void statusElement.offsetWidth;
+    }
+    statusElement.textContent = message;
+  }
+
+  function hideManualCopy() {
+    if (manualCopyBlock) manualCopyBlock.hidden = true;
+    if (manualCopyText) manualCopyText.value = '';
+  }
+
+  function showManualCopy(orderText) {
+    if (!manualCopyBlock || !manualCopyText) return;
+    manualCopyBlock.hidden = false;
+    manualCopyText.value = orderText;
+    manualCopyText.focus({ preventScroll: true });
+    manualCopyText.select();
+  }
+
+  function fallbackCopyText(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.tabIndex = -1;
+    textarea.style.position = 'fixed';
+    textarea.style.top = '0';
+    textarea.style.left = '-9999px';
+    document.body.append(textarea);
+
+    const previous = document.activeElement;
+    textarea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    textarea.remove();
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    return copied;
+  }
+
+  async function copyToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Clipboard API недоступен — пробуем запасной способ.
+      }
+    }
+    return fallbackCopyText(text);
+  }
+
+  async function copyForUnconfiguredMessenger(messenger, orderText) {
+    const copied = await copyToClipboard(orderText);
+    if (copied) {
+      setOrderStatus(
+        `${messenger} ещё не подключён. Текст заказа скопирован — отправьте его в чат «${getSiteName()}» в ${messenger}`,
+      );
+      return;
+    }
+    setOrderStatus(
+      `${messenger} ещё не подключён. Не удалось скопировать автоматически — выделите текст заказа и скопируйте его вручную.`,
+    );
+    showManualCopy(orderText);
+  }
+
+  async function sendTelegram(orderText) {
+    const username = getTelegramUsername();
+    if (!username) {
+      await copyForUnconfiguredMessenger('Telegram', orderText);
+      return;
+    }
+    const url = `https://t.me/${encodeURIComponent(username)}?text=${encodeURIComponent(orderText)}`;
+    window.open(url, '_blank');
+  }
+
+  async function sendWhatsApp(orderText) {
+    const digits = getWhatsAppDigits();
+    if (!digits) {
+      await copyForUnconfiguredMessenger('WhatsApp', orderText);
+      return;
+    }
     const url = `https://wa.me/${digits}?text=${encodeURIComponent(orderText)}`;
     window.open(url, '_blank');
-    return true;
+  }
+
+  async function copyOrder(orderText) {
+    const copied = await copyToClipboard(orderText);
+    if (copied) {
+      setOrderStatus('');
+      showToast('Заказ скопирован');
+      return;
+    }
+    setOrderStatus(
+      'Не удалось скопировать автоматически. Выделите текст заказа и скопируйте его вручную (Ctrl+C или ⌘C).',
+    );
+    showManualCopy(orderText);
+  }
+
+  function runOrderAction(action) {
+    if (!orderForm || lines.length === 0) return;
+    hideManualCopy();
+    setOrderStatus('');
+    if (!validateOrderForm()) return;
+    return action(getOrderText());
   }
 
   function createAddonPicker(line, description, index) {
@@ -554,6 +673,11 @@
 
     if (openAddonKey && !lines.some((line) => lineKeyOf(line) === openAddonKey)) {
       openAddonKey = null;
+    }
+
+    if (isEmpty) {
+      hideManualCopy();
+      setOrderStatus('');
     }
 
     if (countElement) {
@@ -942,14 +1066,27 @@
   if (orderForm) {
     orderForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (lines.length === 0) return;
-      if (!validateOrderForm()) return;
-      openWhatsApp(getOrderText());
+      void runOrderAction(sendTelegram);
     });
+
+    const whatsappButton = orderForm.querySelector('[data-send-whatsapp]');
+    if (whatsappButton) {
+      whatsappButton.addEventListener('click', () => {
+        void runOrderAction(sendWhatsApp);
+      });
+    }
+
+    const copyButton = orderForm.querySelector('[data-copy-order]');
+    if (copyButton) {
+      copyButton.addEventListener('click', () => {
+        void runOrderAction(copyOrder);
+      });
+    }
 
     orderForm.addEventListener('change', (event) => {
       const target = event.target;
       if (target instanceof HTMLInputElement && target.name === 'fulfillment') {
+        if (manualCopyBlock && !manualCopyBlock.hidden) hideManualCopy();
         updateAddressVisibility();
       }
     });
@@ -959,6 +1096,7 @@
       if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
       const field = target.name;
       if (!fieldInputs[field] || fieldInputs[field] !== target) return;
+      if (manualCopyBlock && !manualCopyBlock.hidden) hideManualCopy();
       if (field === 'address' && getFulfillment() !== 'delivery') return;
       if (target.getAttribute('aria-invalid') !== 'true') return;
       if (!validateField(field, target.value)) setFieldError(field, '');

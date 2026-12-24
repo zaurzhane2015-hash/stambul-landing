@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
 const {
   formatPrice,
@@ -16,7 +18,11 @@ const {
 
 const CONFIG = loadBrowserGlobal('js/config.js', 'STAMBUL_CONFIG');
 const MENU = loadBrowserGlobal('js/menu.js', 'STAMBUL_MENU');
+const CONFIG_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'config.js'), 'utf8');
 const WHATSAPP_NUMBER = String(CONFIG.whatsapp || '').replace(/\D/g, '');
+const TELEGRAM_USERNAME = String(CONFIG.telegramUsername || '')
+  .trim()
+  .replace(/^@+/, '');
 
 function menuItem(id) {
   const item = MENU.items.find((entry) => entry.id === id);
@@ -103,6 +109,39 @@ async function stubWhatsApp(context) {
   );
 }
 
+async function stubTelegram(context) {
+  await context.route('https://t.me/**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><title>Telegram stub</title>',
+    }),
+  );
+}
+
+async function overrideConfig(context, overrides) {
+  const patch = Object.entries(overrides)
+    .map(([key, value]) => `window.STAMBUL_CONFIG[${JSON.stringify(key)}] = ${JSON.stringify(value)};`)
+    .join('\n');
+  await context.route('**/js/config.js', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/javascript; charset=utf-8',
+      body: `${CONFIG_SOURCE}\n${patch}`,
+    }),
+  );
+}
+
+async function fillOrderForm(dialog, { delivery = false, comment = '' } = {}) {
+  await orderField(dialog, 'Имя').fill('Иван');
+  await orderField(dialog, 'Телефон').fill('+7 900 123-45-67');
+  if (delivery) {
+    await dialog.getByRole('radio', { name: 'Доставка' }).check();
+    await orderField(dialog, 'Адрес').fill('Адыгейск, ул. Примерная, 1');
+  }
+  if (comment) await orderField(dialog, 'Комментарий').fill(comment);
+}
+
 async function submitAndCapturePopup(page, submitButton) {
   const popupPromise = page.waitForEvent('popup');
   await submitButton.click();
@@ -111,8 +150,17 @@ async function submitAndCapturePopup(page, submitButton) {
   return popup;
 }
 
+// Буфер обмена Windows может вернуть переводы строк как CRLF — сравниваем с \n.
+async function readClipboard(page) {
+  return page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'));
+}
+
 function expectedWhatsAppUrl(text) {
   return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
+}
+
+function expectedTelegramUrl(text, username = TELEGRAM_USERNAME) {
+  return `https://t.me/${username}?text=${encodeURIComponent(text)}`;
 }
 
 test.describe('Оформление заказа и отправка в WhatsApp', () => {
@@ -423,5 +471,381 @@ test.describe('Оформление заказа и отправка в WhatsApp
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
+  });
+});
+
+test.describe('Telegram, копирование и запасные сценарии', () => {
+  test('«Скопировать заказ» копирует эталонный Текст заказа для доставки и самовывоза и показывает уведомление', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    const copyButton = dialog.getByRole('button', { name: 'Скопировать заказ' });
+    const toast = page.locator('[data-toast]');
+    await expect(toast).toHaveAttribute('role', 'status');
+    await expect(toast).toHaveAttribute('aria-live', 'polite');
+
+    await copyButton.click();
+    const deliveryText = expectedOrderText({ delivery: true, comment: 'без лука' });
+    await expect(toast).toHaveText('Заказ скопирован');
+    await expect.poll(() => readClipboard(page)).toBe(deliveryText);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+
+    await dialog.getByRole('radio', { name: 'Самовывоз' }).check();
+    await orderField(dialog, 'Комментарий').fill('   ');
+    await expect(orderField(dialog, 'Адрес')).toBeHidden();
+    await copyButton.click();
+    const pickupText = expectedOrderText({ delivery: false, comment: '' });
+    await expect(toast).toHaveText('Заказ скопирован');
+    await expect.poll(() => readClipboard(page)).toBe(pickupText);
+    expect(pickupText).not.toContain('Адрес:');
+    expect(pickupText).not.toContain('Комментарий:');
+    expect(pickupText).not.toMatch(/https?:\/\//);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('если Clipboard API недоступен, «Скопировать заказ» использует запасной способ', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.addInitScript(() => {
+      if (navigator.clipboard) {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          configurable: true,
+          value: () => Promise.reject(new Error('Clipboard API unavailable')),
+        });
+      }
+    });
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    await dialog.getByRole('button', { name: 'Скопировать заказ' }).click();
+
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    await expect(page.locator('[data-toast]')).toHaveText('Заказ скопирован');
+    await expect.poll(() => readClipboard(page)).toBe(expected);
+    await expect(dialog.locator('[data-manual-copy]')).toBeHidden();
+    await expect(dialog.locator('[data-order-status]')).toHaveText('');
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('если копирование недоступно, показывается поле с выделенным Текстом заказа и просьбой скопировать вручную', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      if (navigator.clipboard) {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          configurable: true,
+          value: () => Promise.reject(new Error('Clipboard unavailable')),
+        });
+      }
+      Document.prototype.execCommand = () => false;
+    });
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    await dialog.getByRole('button', { name: 'Скопировать заказ' }).click();
+
+    const manual = dialog.locator('[data-manual-copy]');
+    await expect(manual).toBeVisible();
+    const manualText = manual.getByLabel('Текст заказа', { exact: true });
+    await expect(manualText).toBeVisible();
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    await expect(manualText).toHaveValue(expected);
+    await expect(manual).toContainText(/вручную/i);
+
+    const selection = await manualText.evaluate((element) => ({
+      start: element.selectionStart,
+      end: element.selectionEnd,
+      length: element.value.length,
+      focused: document.activeElement === element,
+    }));
+    expect(selection.start).toBe(0);
+    expect(selection.end).toBe(selection.length);
+    expect(selection.focused, 'поле с текстом должно быть в фокусе и выделено').toBe(true);
+
+    const status = dialog.locator('[data-order-status]');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await expect(status).toHaveText(/вручную/i);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+  test('настроенный Telegram открывает вкладку с эталонным Текстом заказа при доставке и комментарии', async ({
+    page,
+    context,
+  }) => {
+    await stubTelegram(context);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в Telegram' }),
+    );
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    expect(popup.url()).toBe(expectedTelegramUrl(expected));
+    const url = new URL(popup.url());
+    expect(url.origin).toBe('https://t.me');
+    expect(url.pathname).toBe(`/${TELEGRAM_USERNAME}`);
+    expect(url.searchParams.get('text')).toBe(expected);
+    await popup.close();
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('пустой username Telegram: вкладка не открывается, Текст заказа копируется и показывается сообщение', async ({
+    page,
+    context,
+  }) => {
+    await overrideConfig(context, { telegramUsername: '' });
+    await stubTelegram(context);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog);
+
+    let popupCount = 0;
+    context.on('page', () => {
+      popupCount += 1;
+    });
+
+    const status = dialog.locator('[data-order-status]');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+
+    const expected = expectedOrderText();
+    const initialRequests = issues.requests.length;
+    await dialog.getByRole('button', { name: 'Отправить в Telegram' }).click();
+
+    await expect(status).toHaveText(
+      `Telegram ещё не подключён. Текст заказа скопирован — отправьте его в чат «${CONFIG.name}» в Telegram`,
+    );
+    await expect.poll(() => readClipboard(page)).toBe(expected);
+    await page.waitForTimeout(100);
+    expect(popupCount, 'вкладка Telegram не должна открываться').toBe(0);
+    expect(issues.requests.slice(initialRequests), 'копирование не должно порождать запросов').toEqual(
+      [],
+    );
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('пустой номер WhatsApp: вкладка не открывается, Текст заказа копируется и показывается сообщение', async ({
+    page,
+    context,
+  }) => {
+    await overrideConfig(context, { whatsapp: '' });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    let popupCount = 0;
+    context.on('page', () => {
+      popupCount += 1;
+    });
+
+    const status = dialog.locator('[data-order-status]');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await dialog.getByRole('button', { name: 'Отправить в WhatsApp' }).click();
+
+    await expect(status).toHaveText(
+      `WhatsApp ещё не подключён. Текст заказа скопирован — отправьте его в чат «${CONFIG.name}» в WhatsApp`,
+    );
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    await expect.poll(() => readClipboard(page)).toBe(expected);
+    await page.waitForTimeout(100);
+    expect(popupCount, 'вкладка WhatsApp не должна открываться').toBe(0);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('username Telegram подставляется из конфигурации на лету; при самовывозе текст без адреса и комментария', async ({
+    page,
+    context,
+  }) => {
+    const customUsername = 'stambul_demo';
+    await overrideConfig(context, { telegramUsername: customUsername });
+    await stubTelegram(context);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog);
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в Telegram' }),
+    );
+    const expected = expectedOrderText({ delivery: false, comment: '' });
+    expect(popup.url()).toBe(
+      `https://t.me/${customUsername}?text=${encodeURIComponent(expected)}`,
+    );
+    expect(new URL(popup.url()).searchParams.get('text')).toBe(expected);
+    await popup.close();
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('все три кнопки при ошибках формы не открывают вкладки и не копируют текст', async ({
+    page,
+    context,
+  }) => {
+    await stubTelegram(context);
+    await stubWhatsApp(context);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+
+    const name = orderField(dialog, 'Имя');
+    const phone = orderField(dialog, 'Телефон');
+    const sentinel = 'не трогать буфер';
+    await page.evaluate((value) => navigator.clipboard.writeText(value), sentinel);
+
+    let popupCount = 0;
+    context.on('page', () => {
+      popupCount += 1;
+    });
+
+    for (const buttonName of ['Отправить в Telegram', 'Отправить в WhatsApp', 'Скопировать заказ']) {
+      await dialog.getByRole('button', { name: buttonName }).click();
+      await expect(fieldError(dialog, 'name'), `ошибка имени после «${buttonName}»`).toHaveText(/имя/i);
+      await expect(fieldError(dialog, 'phone'), `ошибка телефона после «${buttonName}»`).toHaveText(
+        /телефон/i,
+      );
+      await expect(name).toHaveAttribute('aria-invalid', 'true');
+      await expect(phone).toHaveAttribute('aria-invalid', 'true');
+      await expect(name).toBeFocused();
+      expect(popupCount, `вкладка после «${buttonName}» не должна открываться`).toBe(0);
+      expect(await readClipboard(page), `буфер после «${buttonName}» не должен меняться`).toBe(
+        sentinel,
+      );
+    }
+
+    await name.fill('Иван');
+    await dialog.getByRole('button', { name: 'Скопировать заказ' }).click();
+    await expect(fieldError(dialog, 'name')).toHaveText('');
+    await expect(fieldError(dialog, 'phone')).toHaveText(/телефон/i);
+    await expect(phone).toBeFocused();
+    expect(await readClipboard(page)).toBe(sentinel);
+    expect(popupCount).toBe(0);
+
+    const status = dialog.locator('[data-order-status]');
+    await expect(status).toHaveText('');
+    await expect(dialog.locator('[data-manual-copy]')).toBeHidden();
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('после Telegram Корзина и форма остаются на месте, повторное нажатие снова открывает вкладку', async ({
+    page,
+    context,
+  }) => {
+    await stubTelegram(context);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    const name = orderField(dialog, 'Имя');
+    const phone = orderField(dialog, 'Телефон');
+    await name.fill('Иван');
+    await phone.fill('8 900 123-45-67');
+    const submit = dialog.getByRole('button', { name: 'Отправить в Telegram' });
+
+    const firstPopup = await submitAndCapturePopup(page, submit);
+    const firstUrl = firstPopup.url();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(EXAMPLE_TOTAL));
+    await expect(name).toHaveValue('Иван');
+    await expect(phone).toHaveValue('8 900 123-45-67');
+    await expect(dialog).toContainText('Очистить корзину');
+    expect(JSON.parse(await page.evaluate(() => localStorage.getItem('stambul-cart')))).toHaveLength(3);
+
+    const secondPopup = await submitAndCapturePopup(page, submit);
+    expect(secondPopup.url()).toBe(firstUrl);
+    expect(new URL(secondPopup.url()).searchParams.get('text')).toBe(
+      expectedOrderText({ delivery: false, comment: '' }).replace(
+        '+7 900 123-45-67',
+        '8 900 123-45-67',
+      ),
+    );
+
+    await firstPopup.close();
+    await secondPopup.close();
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('копирование и Telegram не порождают сетевых запросов; внешний переход только по кнопке Telegram', async ({
+    page,
+    context,
+  }) => {
+    await stubTelegram(context);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const issues = await openHome(page);
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const initialRequests = issues.requests.length;
+
+    await hitAddButton(page, CLASSIC.name, CLASSIC_LARGE.label).click();
+    await hitAddButton(page, CLASSIC.name, CLASSIC_LARGE.label).click();
+    await hitAddButton(page, GYRO.name).click();
+    await expandCategory(page, DRINKS_CATEGORY);
+    await menuRow(page, TEA.name).getByRole('button', { name: /Добавить/ }).click();
+    await headerCart(page).click();
+    const dialog = cartDialog(page);
+    await expect(dialog).toBeVisible();
+
+    const line = dialog.locator('.cart-line').filter({ hasText: CLASSIC.name });
+    await line.getByRole('button', { name: /Увеличить/ }).click();
+    await line.getByRole('button', { name: /Уменьшить/ }).click();
+    await dialog.getByRole('button', { name: 'Скопировать заказ' }).click();
+    await expect(fieldError(dialog, 'name')).toHaveText(/имя/i);
+    await dialog.getByRole('button', { name: 'Отправить в Telegram' }).click();
+    await expect(fieldError(dialog, 'name')).toHaveText(/имя/i);
+
+    await orderField(dialog, 'Имя').fill('Иван');
+    await orderField(dialog, 'Телефон').fill('+7 900 123-45-67');
+    await dialog.getByRole('button', { name: 'Скопировать заказ' }).click();
+    const expected = expectedOrderText();
+    await expect(page.locator('[data-toast]')).toHaveText('Заказ скопирован');
+    await expect.poll(() => readClipboard(page)).toBe(expected);
+
+    expect(issues.requests.slice(initialRequests)).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в Telegram' }),
+    );
+    expect(popup.url()).toBe(expectedTelegramUrl(expected));
+    expect(issues.requests.slice(initialRequests)).toEqual([]);
+    await popup.close();
+    expect(issues.consoleErrors).toEqual([]);
   });
 });
