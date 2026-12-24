@@ -1,6 +1,63 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const { expect } = require('@playwright/test');
+
+const NBSP = '\u00A0';
+
+function formatPrice(amount) {
+  return `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP)}${NBSP}₽`;
+}
+
+function loadBrowserGlobal(file, globalName) {
+  const sandbox = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox);
+  return sandbox.window[globalName];
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function headerCart(page) {
+  return page.locator('body > header [data-cart-open]');
+}
+
+function cartDialog(page) {
+  return page.getByRole('dialog', { name: 'Корзина' });
+}
+
+function hitCard(page, name) {
+  return page
+    .locator('#hits article.hit-card')
+    .filter({ has: page.getByRole('heading', { level: 3, name, exact: true }) });
+}
+
+function hitAddButton(page, name, variantLabel) {
+  const namePattern = variantLabel ? new RegExp(variantLabel) : /Добавить/;
+  return hitCard(page, name).getByRole('button', { name: namePattern });
+}
+
+function menuRow(page, name) {
+  return page.locator('#menu li.menu-item').filter({
+    has: page.locator('.menu-item__name', { hasText: new RegExp(`^${escapeRegExp(name)}$`) }),
+  });
+}
+
+function menuAddButton(page, itemName, variantLabel) {
+  const namePattern = variantLabel ? new RegExp(variantLabel) : /Добавить/;
+  return menuRow(page, itemName).getByRole('button', { name: namePattern });
+}
+
+async function expandCategory(page, name) {
+  const trigger = page.locator('#menu').getByRole('button', { name, exact: true });
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
+    await trigger.click();
+  }
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+}
 
 const EXPECTED = {
   title: 'Стамбул — шаурма в Адыгейске',
@@ -85,6 +142,17 @@ async function expectImageLoaded(image, src) {
 
 module.exports = {
   EXPECTED,
+  NBSP,
+  formatPrice,
+  loadBrowserGlobal,
+  escapeRegExp,
+  headerCart,
+  cartDialog,
+  hitCard,
+  hitAddButton,
+  menuRow,
+  menuAddButton,
+  expandCategory,
   watchPage,
   waitForFonts,
   readFontState,

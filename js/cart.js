@@ -78,6 +78,17 @@
     return lineKey(line.itemId, line.variantId, line.addonIds);
   }
 
+  function addonNamesOf(line) {
+    return line.addonIds.map(addonName).filter(Boolean);
+  }
+
+  function mergeIntoMatchingLine(targetLines, line) {
+    const existing = targetLines.find((entry) => lineKeyOf(entry) === lineKeyOf(line));
+    if (!existing) return false;
+    existing.quantity += line.quantity;
+    return true;
+  }
+
   function formatPrice(amount) {
     const grouped = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
     return `${grouped}\u00A0₽`;
@@ -126,7 +137,6 @@
     }
 
     const merged = [];
-    const indexByKey = new Map();
 
     parsed.forEach((entry) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
@@ -139,13 +149,8 @@
       if (rawAddonIds !== undefined && !Array.isArray(rawAddonIds)) return;
 
       const addonIds = supportsAddons(resolved.item) ? normalizeAddonIds(rawAddonIds) : [];
-      const key = lineKey(itemId, variantId, addonIds);
-      if (indexByKey.has(key)) {
-        merged[indexByKey.get(key)].quantity += quantity;
-      } else {
-        indexByKey.set(key, merged.length);
-        merged.push({ itemId, variantId, addonIds, quantity });
-      }
+      const line = { itemId, variantId, addonIds, quantity };
+      if (!mergeIntoMatchingLine(merged, line)) merged.push(line);
     });
 
     return merged;
@@ -260,30 +265,24 @@
     return normalized;
   }
 
-  function validateField(field, value) {
-    if (field === 'name') {
-      if (value.replace(/\s+/g, '').length < 2) {
-        return 'Укажите имя — не менее 2 символов.';
-      }
-      return '';
-    }
-    if (field === 'phone') {
+  const FIELD_VALIDATORS = {
+    name: (value) =>
+      value.replace(/\s+/g, '').length < 2 ? 'Укажите имя — не менее 2 символов.' : '',
+    phone: (value) => {
       if (!value.trim()) return 'Укажите телефон.';
       const digits = normalizePhoneDigits(value);
       if (!/^(?:9\d{9}|[78]\d{10})$/.test(digits)) {
         return 'Укажите телефон: 10 цифр начиная с 9 или 11 цифр начиная с 7 или 8.';
       }
       return '';
-    }
-    if (field === 'address') {
-      if (!value.trim()) return 'Укажите адрес доставки.';
-      return '';
-    }
-    if (field === 'comment') {
-      if (value.length > 500) return 'Комментарий не должен превышать 500 символов.';
-      return '';
-    }
-    return '';
+    },
+    address: (value) => (value.trim() ? '' : 'Укажите адрес доставки.'),
+    comment: (value) => (value.length > 500 ? 'Комментарий не должен превышать 500 символов.' : ''),
+  };
+
+  function validateField(field, value) {
+    const validator = FIELD_VALIDATORS[field];
+    return validator ? validator(value) : '';
   }
 
   function setFieldError(field, message) {
@@ -329,7 +328,6 @@
       if (message && !firstInvalid) firstInvalid = fieldInputs[field];
     });
 
-    if (getFulfillment() !== 'delivery') setFieldError('address', '');
     if (firstInvalid) {
       firstInvalid.focus();
       return false;
@@ -344,7 +342,7 @@
 
     const details = [];
     if (resolved.variant.label) details.push(resolved.variant.label);
-    const addonNames = line.addonIds.map(addonName).filter(Boolean);
+    const addonNames = addonNamesOf(line);
     if (addonNames.length) details.push(`добавки: ${addonNames.join(', ')}`);
     const detailsText = details.length ? ` (${details.join('; ')})` : '';
 
@@ -396,7 +394,7 @@
     if (!resolved || !supportsAddons(resolved.item)) return null;
 
     const expanded = openAddonKey === lineKeyOf(line);
-    const selectedNames = line.addonIds.map(addonName).filter(Boolean);
+    const selectedNames = addonNamesOf(line);
 
     const wrapper = document.createElement('div');
     wrapper.className = 'cart-line__addons';
@@ -489,7 +487,7 @@
 
     info.append(name, meta);
 
-    const addonNames = line.addonIds.map(addonName).filter(Boolean);
+    const addonNames = addonNamesOf(line);
     if (addonNames.length) {
       const addonsSummary = document.createElement('p');
       addonsSummary.className = 'cart-line__addons-summary';
@@ -821,12 +819,9 @@
 
     const currentLine = lines[index];
     const remaining = lines.filter((_, lineIndex) => lineIndex !== index);
-    const mergedLine = remaining.find(
-      (line) => lineKeyOf(line) === lineKey(itemId, variantId, nextAddonIds),
-    );
+    const nextLine = { ...currentLine, addonIds: nextAddonIds };
 
-    if (mergedLine) {
-      mergedLine.quantity += currentLine.quantity;
+    if (mergeIntoMatchingLine(remaining, nextLine)) {
       lines = remaining;
     } else {
       currentLine.addonIds = nextAddonIds;

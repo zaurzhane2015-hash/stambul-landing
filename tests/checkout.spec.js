@@ -1,47 +1,55 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { checkHorizontalOverflow, openHome } = require('./helpers');
+const {
+  formatPrice,
+  loadBrowserGlobal,
+  escapeRegExp,
+  headerCart,
+  cartDialog,
+  hitAddButton,
+  menuRow,
+  expandCategory,
+  checkHorizontalOverflow,
+  openHome,
+} = require('./helpers');
 
-const NBSP = '\u00A0';
-const WHATSAPP_NUMBER = '89891433775';
+const CONFIG = loadBrowserGlobal('js/config.js', 'STAMBUL_CONFIG');
+const MENU = loadBrowserGlobal('js/menu.js', 'STAMBUL_MENU');
+const WHATSAPP_NUMBER = String(CONFIG.whatsapp || '').replace(/\D/g, '');
 
-function formatPrice(amount) {
-  return `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP)}${NBSP}₽`;
+function menuItem(id) {
+  const item = MENU.items.find((entry) => entry.id === id);
+  if (!item) throw new Error(`В каталоге меню нет позиции ${id}`);
+  return item;
 }
 
-function headerCart(page) {
-  return page.locator('body > header [data-cart-open]');
+function variantOf(item, variantId) {
+  const variant = item.variants.find((entry) => entry.id === variantId);
+  if (!variant) throw new Error(`У позиции ${item.id} нет варианта ${variantId}`);
+  return variant;
 }
 
-function cartDialog(page) {
-  return page.getByRole('dialog', { name: 'Корзина' });
+function categoryName(id) {
+  const category = MENU.categories.find((entry) => entry.id === id);
+  if (!category) throw new Error(`В каталоге меню нет категории ${id}`);
+  return category.name;
 }
 
-function hitCard(page, name) {
-  return page
-    .locator('#hits article.hit-card')
-    .filter({ has: page.getByRole('heading', { level: 3, name, exact: true }) });
-}
+const CLASSIC = menuItem('shawarma-classic');
+const CLASSIC_LARGE = variantOf(CLASSIC, 'large');
+const GYRO = menuItem('gyro');
+const GYRO_STANDARD = GYRO.variants[0];
+const TEA = menuItem('tea');
+const TEA_STANDARD = TEA.variants[0];
+const CUCUMBERS = menuItem('addon-cucumbers');
+const CUCUMBERS_STANDARD = CUCUMBERS.variants[0];
+const DRINKS_CATEGORY = categoryName('drinks');
 
-function hitAddButton(page, name, variantLabel) {
-  const namePattern = variantLabel ? new RegExp(variantLabel) : /Добавить/;
-  return hitCard(page, name).getByRole('button', { name: namePattern });
-}
-
-function menuRow(page, name) {
-  return page.locator('#menu li.menu-item').filter({
-    has: page.locator('.menu-item__name', { hasText: new RegExp(`^${name}$`) }),
-  });
-}
-
-async function expandCategory(page, name) {
-  const trigger = page.locator('#menu').getByRole('button', { name, exact: true });
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
-    await trigger.click();
-  }
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-}
+const EXAMPLE_COUNT = 4;
+const EXAMPLE_TOTAL =
+  CLASSIC_LARGE.price * 2 + GYRO_STANDARD.price + TEA_STANDARD.price;
+const GYRO_WITH_CUCUMBERS_TOTAL = GYRO_STANDARD.price + CUCUMBERS_STANDARD.price;
 
 function orderField(dialog, label) {
   return dialog.getByLabel(label, { exact: true });
@@ -52,13 +60,13 @@ function fieldError(dialog, field) {
 }
 
 async function openCartWithExampleOrder(page) {
-  await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
-  await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
-  await hitAddButton(page, 'Гиро').click();
-  await expandCategory(page, 'Напитки и соусы');
-  await menuRow(page, 'Чай').getByRole('button', { name: /Добавить/ }).click();
-  await expect(headerCart(page).locator('[data-cart-count]')).toHaveText('4');
-  await expect(headerCart(page).locator('[data-cart-sum]')).toHaveText(formatPrice(1000));
+  await hitAddButton(page, CLASSIC.name, CLASSIC_LARGE.label).click();
+  await hitAddButton(page, CLASSIC.name, CLASSIC_LARGE.label).click();
+  await hitAddButton(page, GYRO.name).click();
+  await expandCategory(page, DRINKS_CATEGORY);
+  await menuRow(page, TEA.name).getByRole('button', { name: /Добавить/ }).click();
+  await expect(headerCart(page).locator('[data-cart-count]')).toHaveText(String(EXAMPLE_COUNT));
+  await expect(headerCart(page).locator('[data-cart-sum]')).toHaveText(formatPrice(EXAMPLE_TOTAL));
   await headerCart(page).click();
   const dialog = cartDialog(page);
   await expect(dialog).toBeVisible();
@@ -67,14 +75,14 @@ async function openCartWithExampleOrder(page) {
 
 function expectedOrderText({ delivery = false, comment = '' } = {}) {
   const lines = [
-    'Заказ с сайта «Стамбул»',
+    `Заказ с сайта «${CONFIG.name || 'Стамбул'}»`,
     '',
     'Состав:',
-    `1. Шаурма классическая (Большая) × 2 — ${formatPrice(600)}`,
-    `2. Гиро × 1 — ${formatPrice(350)}`,
-    `3. Чай × 1 — ${formatPrice(50)}`,
+    `1. ${CLASSIC.name} (${CLASSIC_LARGE.label}) × 2 — ${formatPrice(CLASSIC_LARGE.price * 2)}`,
+    `2. ${GYRO.name} × 1 — ${formatPrice(GYRO_STANDARD.price)}`,
+    `3. ${TEA.name} × 1 — ${formatPrice(TEA_STANDARD.price)}`,
     '',
-    `Итого: ${formatPrice(1000)}`,
+    `Итого: ${formatPrice(EXAMPLE_TOTAL)}`,
     '',
     `Получение: ${delivery ? 'доставка' : 'самовывоз'}`,
     'Имя: Иван',
@@ -112,7 +120,7 @@ test.describe('Оформление заказа и отправка в WhatsApp
     page,
   }) => {
     const issues = await openHome(page);
-    await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
+    await hitAddButton(page, CLASSIC.name, CLASSIC_LARGE.label).click();
     await headerCart(page).click();
     const dialog = cartDialog(page);
     await expect(dialog).toBeVisible();
@@ -120,8 +128,8 @@ test.describe('Оформление заказа и отправка в WhatsApp
     const preview = dialog.locator('[data-order-preview]');
     await expect(preview).toBeVisible();
     await expect(preview).toContainText('Состав заказа');
-    await expect(preview).toContainText('Шаурма классическая (Большая)');
-    await expect(preview).toContainText(formatPrice(300));
+    await expect(preview).toContainText(`${CLASSIC.name} (${CLASSIC_LARGE.label})`);
+    await expect(preview).toContainText(formatPrice(CLASSIC_LARGE.price));
     await expect(dialog.locator('form[data-order-form]')).toBeVisible();
 
     const pickup = dialog.getByRole('radio', { name: 'Самовывоз' });
@@ -319,7 +327,7 @@ test.describe('Оформление заказа и отправка в WhatsApp
     const firstUrl = firstPopup.url();
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('.cart-line')).toHaveCount(3);
-    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(1000));
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(EXAMPLE_TOTAL));
     await expect(name).toHaveValue('Иван');
     await expect(phone).toHaveValue('8 900 123-45-67');
     await expect(dialog).toContainText('Очистить корзину');
@@ -351,15 +359,15 @@ test.describe('Оформление заказа и отправка в WhatsApp
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const initialRequests = issues.requests.length;
 
-    await hitAddButton(page, 'Шаурма классическая', 'Большая').click();
-    await hitAddButton(page, 'Гиро').click();
-    await expandCategory(page, 'Напитки и соусы');
-    await menuRow(page, 'Чай').getByRole('button', { name: /Добавить/ }).click();
+    await hitAddButton(page, CLASSIC.name, CLASSIC_LARGE.label).click();
+    await hitAddButton(page, GYRO.name).click();
+    await expandCategory(page, DRINKS_CATEGORY);
+    await menuRow(page, TEA.name).getByRole('button', { name: /Добавить/ }).click();
     await headerCart(page).click();
     const dialog = cartDialog(page);
     await expect(dialog).toBeVisible();
 
-    const line = dialog.locator('.cart-line').filter({ hasText: 'Шаурма классическая' });
+    const line = dialog.locator('.cart-line').filter({ hasText: CLASSIC.name });
     await line.getByRole('button', { name: /Увеличить/ }).click();
     await line.getByRole('button', { name: /Уменьшить/ }).click();
     await dialog.getByRole('radio', { name: 'Доставка' }).check();
@@ -386,16 +394,21 @@ test.describe('Оформление заказа и отправка в WhatsApp
   }) => {
     await stubWhatsApp(context);
     const issues = await openHome(page);
-    await hitAddButton(page, 'Гиро').click();
+    await hitAddButton(page, GYRO.name).click();
     await headerCart(page).click();
     const dialog = cartDialog(page);
-    const gyroLine = dialog.locator('.cart-line').filter({ hasText: 'Гиро' });
+    const gyroLine = dialog.locator('.cart-line').filter({ hasText: GYRO.name });
     await gyroLine.locator('[data-cart-addons-toggle]').click();
-    await gyroLine.getByRole('checkbox', { name: /Огурцы/ }).click();
-    await expect(dialog.locator('[data-cart-total]')).toHaveText(formatPrice(380));
-    await expect(dialog.locator('[data-order-preview]')).toContainText(
-      `1. Гиро (добавки: Огурцы) × 1 — ${formatPrice(380)}`,
+    await gyroLine
+      .getByRole('checkbox', { name: new RegExp(escapeRegExp(CUCUMBERS.name)) })
+      .click();
+    await expect(dialog.locator('[data-cart-total]')).toHaveText(
+      formatPrice(GYRO_WITH_CUCUMBERS_TOTAL),
     );
+    const expectedLine = `1. ${GYRO.name} (добавки: ${CUCUMBERS.name}) × 1 — ${formatPrice(
+      GYRO_WITH_CUCUMBERS_TOTAL,
+    )}`;
+    await expect(dialog.locator('[data-order-preview]')).toContainText(expectedLine);
 
     await orderField(dialog, 'Имя').fill('Иван');
     await orderField(dialog, 'Телефон').fill('9001234567');
@@ -404,8 +417,8 @@ test.describe('Оформление заказа и отправка в WhatsApp
       dialog.getByRole('button', { name: 'Отправить в WhatsApp' }),
     );
     const text = new URL(popup.url()).searchParams.get('text');
-    expect(text).toContain(`1. Гиро (добавки: Огурцы) × 1 — ${formatPrice(380)}`);
-    expect(text).toContain(`Итого: ${formatPrice(380)}`);
+    expect(text).toContain(expectedLine);
+    expect(text).toContain(`Итого: ${formatPrice(GYRO_WITH_CUCUMBERS_TOTAL)}`);
     await popup.close();
 
     expect(issues.consoleErrors).toEqual([]);

@@ -263,7 +263,7 @@
         if (category.id === 'addons') {
           const note = document.createElement('p');
           note.className = 'menu-addons-note';
-          note.textContent = 'Добавки выбираются в корзине — отдельно для каждой позиции.';
+          note.textContent = 'Добавки выбираются в корзине — отдельно для каждого блюда.';
           panel.append(note);
         }
 
