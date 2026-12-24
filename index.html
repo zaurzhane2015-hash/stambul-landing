@@ -43,21 +43,34 @@
         </svg>
       </a>
 
-      <nav class="site-nav" id="primary-nav" aria-label="Основная навигация">
-        <ul class="site-nav__list">
-          <li><a class="site-nav__link" href="#hits">Хиты</a></li>
-          <li><a class="site-nav__link" href="#menu">Меню</a></li>
-          <li><a class="site-nav__link" href="#addons">Добавки</a></li>
-          <li><a class="site-nav__link" href="#about">О нас</a></li>
-          <li><a class="site-nav__link" href="#contacts">Контакты</a></li>
-        </ul>
-      </nav>
+      <div class="site-header__end">
+        <nav class="site-nav" id="primary-nav" aria-label="Основная навигация">
+          <ul class="site-nav__list">
+            <li><a class="site-nav__link" href="#hits">Хиты</a></li>
+            <li><a class="site-nav__link" href="#menu">Меню</a></li>
+            <li><a class="site-nav__link" href="#addons">Добавки</a></li>
+            <li><a class="site-nav__link" href="#about">О нас</a></li>
+            <li><a class="site-nav__link" href="#contacts">Контакты</a></li>
+          </ul>
+        </nav>
 
-      <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="primary-nav" aria-label="Открыть меню">
-        <span class="nav-toggle__bar"></span>
-        <span class="nav-toggle__bar"></span>
-        <span class="nav-toggle__bar"></span>
-      </button>
+        <button class="header-cart" type="button" data-cart-open aria-haspopup="dialog">
+          <svg class="header-cart__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+            <path d="M4 5h2l1.8 9.2a1.5 1.5 0 0 0 1.5 1.2h7.9a1.5 1.5 0 0 0 1.5-1.1L20.5 8H7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="10" cy="19.2" r="1.3" fill="currentColor"/>
+            <circle cx="17" cy="19.2" r="1.3" fill="currentColor"/>
+          </svg>
+          <span class="header-cart__label">Корзина</span>
+          <span class="header-cart__count" data-cart-count hidden></span>
+          <span class="header-cart__sum" data-cart-sum hidden></span>
+        </button>
+
+        <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="primary-nav" aria-label="Открыть меню">
+          <span class="nav-toggle__bar"></span>
+          <span class="nav-toggle__bar"></span>
+          <span class="nav-toggle__bar"></span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -76,7 +89,7 @@
           <h1 class="hero__title" id="hero-title">Шаурма<br><span class="hero__title-accent">в Адыгейске</span></h1>
           <p class="hero__lead">Шесть видов шаурмы, гиро и данар, сендвичи, снеки и напитки. Заказ можно оформить без звонка — через мессенджер.</p>
           <div class="hero__actions">
-            <a class="btn btn--primary" href="#hits">Заказать</a>
+            <button class="btn btn--primary" type="button" data-cart-open aria-haspopup="dialog">Заказать</button>
             <a class="btn btn--ghost" href="#menu">Смотреть меню</a>
           </div>
         </div>
@@ -304,8 +317,48 @@
     </div>
   </footer>
 
+  <div class="cart-layer" data-cart-root hidden>
+    <div class="cart-layer__overlay" data-cart-overlay aria-hidden="true"></div>
+    <div class="cart-drawer" id="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title" tabindex="-1" data-cart-drawer>
+      <div class="cart-drawer__head">
+        <h2 class="cart-drawer__title" id="cart-title">Корзина</h2>
+        <button class="cart-drawer__close" type="button" data-cart-close aria-label="Закрыть корзину">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="cart-drawer__body">
+        <div class="cart-empty" data-cart-empty>
+          <p class="cart-empty__title">В корзине пока пусто</p>
+          <p class="cart-empty__text">Добавьте что-нибудь из меню — шаурму, гиро, данар, снеки или напитки.</p>
+          <a class="btn btn--primary cart-empty__link" href="#menu" data-cart-to-menu>К меню</a>
+        </div>
+
+        <div class="cart-content" data-cart-content hidden>
+          <ul class="cart-lines" data-cart-items aria-label="Состав заказа"></ul>
+
+          <div class="cart-summary">
+            <span class="cart-summary__label">Итого</span>
+            <span class="cart-summary__value" data-cart-total></span>
+          </div>
+
+          <div class="cart-drawer__controls">
+            <button class="cart-clear" type="button" data-cart-clear>Очистить корзину</button>
+          </div>
+
+          <div class="cart-checkout" data-cart-checkout hidden></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" data-toast role="status" aria-live="polite" aria-atomic="true"></div>
+
   <script src="js/config.js"></script>
   <script src="js/menu.js"></script>
+  <script src="js/cart.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

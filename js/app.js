@@ -72,6 +72,28 @@
     return `${grouped}\u00A0₽`;
   }
 
+  function variantButtonText(variant) {
+    if (variant.label) return `${variant.label} · ${formatPrice(variant.price)}`;
+    return `Добавить · ${formatPrice(variant.price)}`;
+  }
+
+  function addButtonLabel(item, variant) {
+    const variantText = variant.label ? ` (${variant.label})` : '';
+    return `Добавить в корзину: ${item.name}${variantText}, ${formatPrice(variant.price)}`;
+  }
+
+  function createAddButton(className, item, variant) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.dataset.addToCart = '';
+    button.dataset.itemId = item.id;
+    button.dataset.variantId = variant.id;
+    button.setAttribute('aria-label', addButtonLabel(item, variant));
+    button.textContent = variantButtonText(variant);
+    return button;
+  }
+
   function initAccordionKeyboard(accordion) {
     const triggers = Array.from(accordion.querySelectorAll('.menu-accordion__trigger'));
 
@@ -146,7 +168,13 @@
           price.dataset.hitPrice = '';
           price.textContent = priceText;
 
-          body.append(title, description, price);
+          const actions = document.createElement('div');
+          actions.className = 'hit-card__actions';
+          item.variants.forEach((variant) => {
+            actions.append(createAddButton('hit-card__add', item, variant));
+          });
+
+          body.append(title, description, price, actions);
           article.append(media, body);
           return article;
         });
@@ -211,28 +239,14 @@
           name.className = 'menu-item__name';
           name.textContent = menuItem.name;
 
-          const prices = document.createElement('span');
-          prices.className = 'menu-item__prices';
+          const actions = document.createElement('div');
+          actions.className = 'menu-item__prices menu-item__actions';
 
           menuItem.variants.forEach((variant) => {
-            const priceLine = document.createElement('span');
-            priceLine.className = 'menu-item__price-line';
-
-            if (menuItem.variants.length > 1 && variant.label) {
-              const variantLabel = document.createElement('span');
-              variantLabel.className = 'menu-item__variant';
-              variantLabel.textContent = variant.label;
-              priceLine.append(variantLabel, document.createTextNode(' — '));
-            }
-
-            const price = document.createElement('span');
-            price.className = 'menu-item__price';
-            price.textContent = formatPrice(variant.price);
-            priceLine.append(price);
-            prices.append(priceLine);
+            actions.append(createAddButton('menu-item__add', menuItem, variant));
           });
 
-          row.append(name, prices);
+          row.append(name, actions);
           list.append(row);
         });
 
@@ -269,11 +283,9 @@
         name.className = 'addons__item-name';
         name.textContent = item.name;
 
-        const price = document.createElement('span');
-        price.className = 'addons__item-price';
-        price.textContent = formatPrice(item.variants[0].price);
+        const button = createAddButton('addons__add', item, item.variants[0]);
 
-        row.append(name, price);
+        row.append(name, button);
         return row;
       });
 
@@ -311,7 +323,7 @@
     });
 
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && isOpen()) {
+      if (event.key === 'Escape' && !event.defaultPrevented && isOpen()) {
         setOpen(false);
         toggle.focus();
       }

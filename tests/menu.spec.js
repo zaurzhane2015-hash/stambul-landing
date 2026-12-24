@@ -188,12 +188,11 @@ test.describe('Навигация по разделам', () => {
 
     const hero = page.locator('#hero');
     const viewMenu = hero.getByRole('link', { name: 'Смотреть меню' });
-    const order = hero.getByRole('link', { name: 'Заказать' });
+    const order = hero.getByRole('button', { name: 'Заказать' });
 
     await expect(viewMenu).toHaveCount(1);
     await expect(order).toHaveCount(1);
     await expect(viewMenu).toHaveAttribute('href', '#menu');
-    await expect(order).toHaveAttribute('href', '#hits');
 
     await viewMenu.click();
     await expectSectionBelowHeader(page, '#menu');
@@ -201,7 +200,12 @@ test.describe('Навигация по разделам', () => {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await expect(hero).toBeInViewport();
     await order.click();
-    await expectSectionBelowHeader(page, '#hits');
+
+    const dialog = page.getByRole('dialog', { name: 'Корзина' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(order).toBeFocused();
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
