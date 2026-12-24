@@ -89,9 +89,9 @@ window.STAMBUL_MENU = {
       description: 'Гиро — самостоятельное блюдо. Одна порция.',
       image: {
         src: 'assets/img/hit-gyro.jpg',
-        width: 676,
-        height: 676,
-        alt: 'Гиро крупным планом на деревянной доске',
+        width: 800,
+        height: 800,
+        alt: 'Гиро на тарелке крупным планом',
       },
       variants: [{ id: 'standard', label: '', price: 350 }],
     },
