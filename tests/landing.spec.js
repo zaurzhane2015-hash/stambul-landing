@@ -325,6 +325,51 @@ test.describe('Hero, преимущества и футер', () => {
     expect(stampBox.height).toBeGreaterThan(80);
   });
 
+  test('заголовок hero не выходит за колонку и не наезжает на фото при увеличенном шрифте', async ({
+    page,
+  }) => {
+    test.skip(page.viewportSize().width <= 768, 'проверка для широкого экрана и крупного шрифта');
+
+    const scenarios = [
+      { width: 3840, height: 2160, rootFontSize: 16, twoColumns: true },
+      { width: 3840, height: 2160, rootFontSize: 24, twoColumns: true },
+      { width: 360, height: 800, rootFontSize: 24, twoColumns: false },
+    ];
+
+    for (const scenario of scenarios) {
+      await page.setViewportSize({ width: scenario.width, height: scenario.height });
+      await openHome(page);
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = `${size}px`;
+      }, scenario.rootFontSize);
+
+      const metrics = await page.evaluate(() => {
+        const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const accent = box('.hero__title-accent');
+        const content = box('.hero__content');
+        const photo = box('.hero__photo-wrap');
+        return {
+          accentRight: accent.right,
+          contentRight: content.right,
+          photoLeft: photo.left,
+        };
+      });
+
+      const label = `${scenario.width}px, root ${scenario.rootFontSize}px`;
+      expect(
+        metrics.accentRight,
+        `акцент заголовка выходит из колонки (${label})`,
+      ).toBeLessThanOrEqual(metrics.contentRight + 0.5);
+      if (scenario.twoColumns) {
+        expect(
+          metrics.accentRight,
+          `акцент заголовка наезжает на фото (${label})`,
+        ).toBeLessThan(metrics.photoLeft);
+      }
+      await checkHorizontalOverflow(page);
+    }
+  });
+
   test('полоса из четырёх преимуществ с иконками отображается', async ({ page }) => {
     await openHome(page);
 

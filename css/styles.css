@@ -507,6 +507,8 @@ body > footer:focus {
   position: relative;
   z-index: 2;
   min-width: 0;
+  /* Задаёт ширину для 15cqw в .hero__title: заголовок не должен выходить за колонку. */
+  container-type: inline-size;
 }
 
 .hero__kicker {
@@ -533,7 +535,10 @@ body > footer:focus {
   margin: 0 0 22px;
   color: var(--text);
   font-family: var(--font-display);
-  font-size: clamp(3rem, 6.9vw, 5.6rem);
+  /* 15cqw — предел, при котором «АДЫГЕЙСКЕ» помещается в колонку даже при увеличенном шрифте. */
+  --hero-title-size: clamp(3rem, 6.9vw, 5.6rem);
+  font-size: var(--hero-title-size);
+  font-size: min(var(--hero-title-size), 15cqw);
   font-weight: 700;
   line-height: 0.94;
   letter-spacing: 0.005em;
