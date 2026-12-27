@@ -1,187 +1,79 @@
 'use strict';
 
 /*
- * Корзина и оформление заказа: состояние (позиция + вариант + добавки + количество),
- * сохранение в localStorage, выдвижная панель-модалка, форма оформления,
- * валидация, предпросмотр состава, отправка Текста заказа в Telegram и WhatsApp,
- * копирование в буфер обмена и запасные сценарии.
+ * Корзина и оформление заказа: выдвижная панель-модалка, строки Корзины,
+ * форма оформления, валидация, предпросмотр состава, отправка Текста заказа
+ * в Telegram и WhatsApp, копирование в буфер обмена и запасные сценарии.
  *
- * Добавки — часть конкретной строки Корзины: они не добавляются отдельными
- * позициями, хранятся в addonIds строки и входят в цену за штуку.
- * Ключ localStorage: 'stambul-cart'. Хранится только состав Корзины;
- * данные формы оформления сюда не попадают.
+ * Состояние Корзины (строки, слияние, цены, сохранение) живёт в отдельном
+ * модуле js/cart-state.js; сюда передаётся адаптер localStorage с ключом
+ * 'stambul-cart'. Добавки — часть конкретной строки Корзины: хранятся
+ * в addonIds и входят в цену за штуку. Данные формы оформления в
+ * localStorage не попадают.
  */
 (function () {
   const STORAGE_KEY = 'stambul-cart';
-  const catalog = window.STAMBUL_MENU || {};
-  const items = Array.isArray(catalog.items) ? catalog.items : [];
-  const ADDON_CATEGORY_ID = 'addons';
-  const ADDON_ELIGIBLE_CATEGORIES = new Set(['shawarma', 'dishes', 'snacks']);
+  const catalog = window.STAMBUL_CATALOG;
+  const { formatPrice, resolve, supportsAddons } = catalog;
 
-  const itemsById = new Map();
-  const variantsByItem = new Map();
-  const addonItems = [];
-  const addonById = new Map();
-  const addonOrder = new Map();
-
-  items.forEach((item) => {
-    if (!item || typeof item.id !== 'string' || !Array.isArray(item.variants)) return;
-    itemsById.set(item.id, item);
-    variantsByItem.set(item.id, new Map(item.variants.map((variant) => [variant.id, variant])));
-    if (item.category === ADDON_CATEGORY_ID && item.variants.length > 0) {
-      addonById.set(item.id, item);
-      addonOrder.set(item.id, addonItems.length);
-      addonItems.push(item);
+  function createLocalStorageAdapter(storageKey) {
+    function getStorage() {
+      try {
+        return window.localStorage;
+      } catch {
+        return null;
+      }
     }
+
+    return {
+      load() {
+        const storage = getStorage();
+        if (!storage) return null;
+        try {
+          return storage.getItem(storageKey);
+        } catch {
+          return null;
+        }
+      },
+      save(text) {
+        const storage = getStorage();
+        if (!storage) return;
+        try {
+          storage.setItem(storageKey, text);
+        } catch {
+          // Хранилище недоступно или переполнено — состав остаётся в памяти.
+        }
+      },
+      clear() {
+        const storage = getStorage();
+        if (!storage) return;
+        try {
+          storage.removeItem(storageKey);
+        } catch {
+          // Хранилище недоступно — Корзина продолжает работать в памяти.
+        }
+      },
+    };
+  }
+
+  const state = window.STAMBUL_CART_STATE.create({
+    catalog,
+    storage: createLocalStorageAdapter(STORAGE_KEY),
   });
-
-  function isAddon(itemId) {
-    return addonById.has(itemId);
-  }
-
-  function supportsAddons(item) {
-    return Boolean(item) && ADDON_ELIGIBLE_CATEGORIES.has(item.category);
-  }
-
-  function resolve(itemId, variantId) {
-    if (isAddon(itemId)) return null;
-    const item = itemsById.get(itemId);
-    if (!item) return null;
-    const variant = variantsByItem.get(itemId).get(variantId);
-    if (!variant) return null;
-    return { item, variant };
-  }
-
-  function addonName(addonId) {
-    const addon = addonById.get(addonId);
-    return addon ? addon.name : '';
-  }
-
-  function addonPrice(addonId) {
-    const addon = addonById.get(addonId);
-    return addon ? addon.variants[0].price : 0;
-  }
-
-  function normalizeAddonIds(raw) {
-    if (!Array.isArray(raw)) return [];
-    const seen = new Set();
-    raw.forEach((id) => {
-      if (typeof id === 'string' && addonById.has(id)) seen.add(id);
-    });
-    return Array.from(seen).sort((a, b) => addonOrder.get(a) - addonOrder.get(b));
-  }
-
-  function lineKey(itemId, variantId, addonIds) {
-    return `${itemId}\u0000${variantId}\u0000${addonIds.join(',')}`;
-  }
+  const { lineKey } = state;
 
   function lineKeyOf(line) {
     return lineKey(line.itemId, line.variantId, line.addonIds);
   }
 
   function addonNamesOf(line) {
-    return line.addonIds.map(addonName).filter(Boolean);
+    return line.addonIds
+      .map((addonId) => {
+        const addon = catalog.getAddon(addonId);
+        return addon ? addon.name : '';
+      })
+      .filter(Boolean);
   }
-
-  function mergeIntoMatchingLine(targetLines, line) {
-    const existing = targetLines.find((entry) => lineKeyOf(entry) === lineKeyOf(line));
-    if (!existing) return false;
-    existing.quantity += line.quantity;
-    return true;
-  }
-
-  function formatPrice(amount) {
-    const grouped = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
-    return `${grouped}\u00A0₽`;
-  }
-
-  function getStorage() {
-    try {
-      return window.localStorage;
-    } catch {
-      return null;
-    }
-  }
-
-  function removeStoredValue() {
-    const storage = getStorage();
-    if (!storage) return;
-    try {
-      storage.removeItem(STORAGE_KEY);
-    } catch {
-      // Хранилище недоступно — Корзина продолжает работать в памяти.
-    }
-  }
-
-  function loadLines() {
-    const storage = getStorage();
-    if (!storage) return [];
-
-    let raw;
-    try {
-      raw = storage.getItem(STORAGE_KEY);
-    } catch {
-      return [];
-    }
-    if (!raw) return [];
-
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      removeStoredValue();
-      return [];
-    }
-    if (!Array.isArray(parsed)) {
-      removeStoredValue();
-      return [];
-    }
-
-    const merged = [];
-
-    parsed.forEach((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
-      const { itemId, variantId, quantity, addonIds: rawAddonIds } = entry;
-      if (typeof itemId !== 'string' || typeof variantId !== 'string') return;
-      if (!Number.isSafeInteger(quantity) || quantity < 1) return;
-
-      const resolved = resolve(itemId, variantId);
-      if (!resolved) return;
-      if (rawAddonIds !== undefined && !Array.isArray(rawAddonIds)) return;
-
-      const addonIds = supportsAddons(resolved.item) ? normalizeAddonIds(rawAddonIds) : [];
-      const line = { itemId, variantId, addonIds, quantity };
-      if (!mergeIntoMatchingLine(merged, line)) merged.push(line);
-    });
-
-    return merged;
-  }
-
-  function saveLines() {
-    const storage = getStorage();
-    if (!storage) return;
-    try {
-      if (lines.length === 0) {
-        storage.removeItem(STORAGE_KEY);
-      } else {
-        storage.setItem(
-          STORAGE_KEY,
-          JSON.stringify(
-            lines.map((line) => ({
-              itemId: line.itemId,
-              variantId: line.variantId,
-              addonIds: line.addonIds,
-              quantity: line.quantity,
-            })),
-          ),
-        );
-      }
-    } catch {
-      // Хранилище недоступно или переполнено — состав остаётся в памяти.
-    }
-  }
-
-  let lines = loadLines();
 
   const root = document.querySelector('[data-cart-root]');
   const drawer = root ? root.querySelector('[data-cart-drawer]') : null;
@@ -229,35 +121,6 @@
   let previousHtmlOverflow = '';
   let previousBodyOverflow = '';
   let previousBodyPaddingRight = '';
-
-  function findLineIndex(itemId, variantId, addonIds) {
-    return lines.findIndex(
-      (line) => lineKeyOf(line) === lineKey(itemId, variantId, addonIds),
-    );
-  }
-
-  function getUnitPrice(line) {
-    const resolved = resolve(line.itemId, line.variantId);
-    if (!resolved) return null;
-    const addonsPrice = line.addonIds.reduce((sum, addonId) => sum + addonPrice(addonId), 0);
-    return resolved.variant.price + addonsPrice;
-  }
-
-  function getUnitCount() {
-    return lines.reduce((sum, line) => sum + line.quantity, 0);
-  }
-
-  function getTotal() {
-    return lines.reduce((sum, line) => {
-      const unitPrice = getUnitPrice(line);
-      if (unitPrice === null) return sum;
-      return sum + unitPrice * line.quantity;
-    }, 0);
-  }
-
-  function getLines() {
-    return lines.map((line) => ({ ...line, addonIds: [...line.addonIds] }));
-  }
 
   function variantLabel(variant) {
     return variant.label ? ` (${variant.label})` : '';
@@ -341,7 +204,7 @@
 
   function getOrderLineText(line, index) {
     const resolved = resolve(line.itemId, line.variantId);
-    const unitPrice = getUnitPrice(line);
+    const unitPrice = line.unitPrice;
     if (!resolved || unitPrice === null) return '';
 
     const details = [];
@@ -375,7 +238,8 @@
   function getOrderText() {
     const siteName = getSiteName();
     const isDelivery = getFulfillment() === 'delivery';
-    const linesText = lines
+    const linesText = state
+      .getLines()
       .map((line, index) => getOrderLineText(line, index))
       .filter(Boolean);
 
@@ -385,7 +249,7 @@
       'Состав:',
       ...linesText,
       '',
-      `Итого: ${formatPrice(getTotal())}`,
+      `Итого: ${formatPrice(state.getTotal())}`,
       '',
       `Получение: ${isDelivery ? 'доставка' : 'самовывоз'}`,
       `Имя: ${getFieldValue('name').trim()}`,
@@ -523,7 +387,7 @@
   }
 
   function runOrderAction(action) {
-    if (!orderForm || lines.length === 0) return;
+    if (!orderForm || state.getUnitCount() === 0) return;
     resetOrderFeedback();
     if (!validateOrderForm()) return;
     return action(getOrderText());
@@ -561,8 +425,7 @@
     panel.setAttribute('role', 'group');
     panel.setAttribute('aria-label', `Добавки к позиции «${description}»`);
 
-    addonItems.forEach((addon) => {
-      const variant = addon.variants[0];
+    catalog.addons().forEach((addon) => {
       const label = document.createElement('label');
       label.className = 'cart-addon';
 
@@ -578,7 +441,7 @@
 
       const price = document.createElement('span');
       price.className = 'cart-addon__price';
-      price.textContent = `+${formatPrice(variant.price)}`;
+      price.textContent = `+${formatPrice(addon.price)}`;
 
       label.append(input, name, price);
       panel.append(label);
@@ -590,7 +453,7 @@
 
   function createLineElement(line, index) {
     const resolved = resolve(line.itemId, line.variantId);
-    const unitPrice = getUnitPrice(line);
+    const unitPrice = line.unitPrice;
     if (!resolved || unitPrice === null) return null;
     const { item, variant } = resolved;
     const description = `${item.name}${variantLabel(variant)}`;
@@ -688,8 +551,9 @@
   }
 
   function render() {
-    const unitCount = getUnitCount();
-    const total = getTotal();
+    const lines = state.getLines();
+    const unitCount = state.getUnitCount();
+    const total = state.getTotal();
     const isEmpty = lines.length === 0;
 
     if (openAddonKey && !lines.some((line) => lineKeyOf(line) === openAddonKey)) {
@@ -757,17 +621,8 @@
   }
 
   function addItem(itemId, variantId) {
-    if (!resolve(itemId, variantId)) return false;
+    if (!state.addItem(itemId, variantId)) return false;
 
-    const addonIds = [];
-    const index = findLineIndex(itemId, variantId, addonIds);
-    if (index >= 0) {
-      lines[index].quantity += 1;
-    } else {
-      lines.push({ itemId, variantId, addonIds, quantity: 1 });
-    }
-
-    saveLines();
     render();
     showToast('Добавлено в корзину');
     return true;
@@ -848,10 +703,8 @@
   }
 
   function clearCart() {
-    if (lines.length === 0) return;
-    lines = [];
+    if (!state.clear()) return;
     openAddonKey = null;
-    saveLines();
     render();
     if (isOpen) focusDrawerTarget(toMenuLink);
   }
@@ -878,31 +731,27 @@
   }
 
   function applyLineAction(action, itemId, variantId, addonIds) {
-    const index = findLineIndex(itemId, variantId, addonIds);
-    if (index === -1) return;
-
     let focusAction = action;
     let removedIndex = null;
 
     if (action === 'dec') {
-      if (lines[index].quantity <= 1) return;
-      lines[index].quantity -= 1;
-      if (lines[index].quantity <= 1) focusAction = 'inc';
+      const quantity = state.changeQuantity(itemId, variantId, addonIds, -1);
+      if (quantity === null) return;
+      if (quantity <= 1) focusAction = 'inc';
     } else if (action === 'inc') {
-      lines[index].quantity += 1;
+      if (state.changeQuantity(itemId, variantId, addonIds, 1) === null) return;
     } else if (action === 'remove') {
-      removedIndex = index;
-      lines.splice(index, 1);
+      removedIndex = state.removeLine(itemId, variantId, addonIds);
+      if (removedIndex === -1) return;
     } else {
       return;
     }
 
-    saveLines();
     render();
 
     if (!isOpen) return;
 
-    if (lines.length === 0) {
+    if (state.getUnitCount() === 0) {
       focusDrawerTarget(toMenuLink);
       return;
     }
@@ -927,9 +776,9 @@
 
   function toggleAddons(lineElement) {
     const { itemId, variantId, addonIds } = getLineData(lineElement);
-    if (findLineIndex(itemId, variantId, addonIds) === -1) return;
-
     const key = lineKey(itemId, variantId, addonIds);
+    if (!state.getLines().some((line) => lineKeyOf(line) === key)) return;
+
     openAddonKey = openAddonKey === key ? null : key;
     render();
 
@@ -943,34 +792,17 @@
     if (!lineElement) return;
 
     const { itemId, variantId, addonIds: currentAddonIds } = getLineData(lineElement);
-    const index = findLineIndex(itemId, variantId, currentAddonIds);
-    if (index === -1) return;
-
-    const resolved = resolve(itemId, variantId);
-    if (!resolved || !supportsAddons(resolved.item)) return;
-
     const addonId = checkbox.dataset.cartAddon;
-    if (!addonId || !addonById.has(addonId)) return;
-
-    const nextAddonIds = normalizeAddonIds(
-      checkbox.checked
-        ? [...currentAddonIds, addonId]
-        : currentAddonIds.filter((id) => id !== addonId),
+    const nextAddonIds = state.setAddon(
+      itemId,
+      variantId,
+      currentAddonIds,
+      addonId,
+      checkbox.checked,
     );
-    if (nextAddonIds.join(',') === currentAddonIds.join(',')) return;
-
-    const currentLine = lines[index];
-    const remaining = lines.filter((_, lineIndex) => lineIndex !== index);
-    const nextLine = { ...currentLine, addonIds: nextAddonIds };
-
-    if (mergeIntoMatchingLine(remaining, nextLine)) {
-      lines = remaining;
-    } else {
-      currentLine.addonIds = nextAddonIds;
-    }
+    if (!nextAddonIds) return;
 
     openAddonKey = lineKey(itemId, variantId, nextAddonIds);
-    saveLines();
     render();
 
     const updatedLine = findLineElement(itemId, variantId, nextAddonIds);

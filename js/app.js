@@ -2,6 +2,7 @@
 
 (function () {
   const config = window.STAMBUL_CONFIG || {};
+  const catalog = window.STAMBUL_CATALOG;
 
   function normalizePhone(value) {
     const text = String(value || '').trim();
@@ -67,19 +68,14 @@
     });
   }
 
-  function formatPrice(amount) {
-    const grouped = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
-    return `${grouped}\u00A0₽`;
-  }
-
   function variantButtonText(variant) {
-    if (variant.label) return `${variant.label} · ${formatPrice(variant.price)}`;
-    return `Добавить · ${formatPrice(variant.price)}`;
+    if (variant.label) return `${variant.label} · ${catalog.formatPrice(variant.price)}`;
+    return `Добавить · ${catalog.formatPrice(variant.price)}`;
   }
 
   function addButtonLabel(item, variant) {
     const variantText = variant.label ? ` (${variant.label})` : '';
-    return `Добавить в корзину: ${item.name}${variantText}, ${formatPrice(variant.price)}`;
+    return `Добавить в корзину: ${item.name}${variantText}, ${catalog.formatPrice(variant.price)}`;
   }
 
   function createAddButton(className, item, variant) {
@@ -114,70 +110,66 @@
   }
 
   function initMenu() {
-    const catalog = window.STAMBUL_MENU;
-    if (!catalog || !Array.isArray(catalog.items) || !Array.isArray(catalog.categories)) return;
-
-    const itemsById = new Map(catalog.items.map((item) => [item.id, item]));
+    if (!catalog) return;
 
     function renderHits() {
       const list = document.querySelector('[data-hits-list]');
       if (!list) return;
 
-      const cards = (catalog.hits || [])
-        .map((id) => itemsById.get(id))
-        .filter(Boolean)
-        .map((item) => {
-          const prices = item.variants.map((variant) => variant.price);
-          const minPrice = Math.min(...prices);
-          const priceText =
-            item.variants.length > 1 ? `от\u00A0${formatPrice(minPrice)}` : formatPrice(minPrice);
-          const image = item.image || {};
+      const cards = catalog.hits().map((item) => {
+        const prices = item.variants.map((variant) => variant.price);
+        const minPrice = Math.min(...prices);
+        const priceText =
+          item.variants.length > 1
+            ? `от\u00A0${catalog.formatPrice(minPrice)}`
+            : catalog.formatPrice(minPrice);
+        const image = item.image || {};
 
-          const article = document.createElement('article');
-          article.className = 'hit-card';
-          article.dataset.itemId = item.id;
+        const article = document.createElement('article');
+        article.className = 'hit-card';
+        article.dataset.itemId = item.id;
 
-          const media = document.createElement('div');
-          media.className = 'hit-card__media';
-          if (image.src) {
-            const img = document.createElement('img');
-            img.className = 'hit-card__photo';
-            img.src = image.src;
-            img.width = image.width;
-            img.height = image.height;
-            img.loading = 'lazy';
-            img.decoding = 'async';
-            img.alt = image.alt || item.name;
-            media.append(img);
-          }
+        const media = document.createElement('div');
+        media.className = 'hit-card__media';
+        if (image.src) {
+          const img = document.createElement('img');
+          img.className = 'hit-card__photo';
+          img.src = image.src;
+          img.width = image.width;
+          img.height = image.height;
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.alt = image.alt || item.name;
+          media.append(img);
+        }
 
-          const body = document.createElement('div');
-          body.className = 'hit-card__body';
+        const body = document.createElement('div');
+        body.className = 'hit-card__body';
 
-          const title = document.createElement('h3');
-          title.className = 'hit-card__title';
-          title.textContent = item.name;
+        const title = document.createElement('h3');
+        title.className = 'hit-card__title';
+        title.textContent = item.name;
 
-          const description = document.createElement('p');
-          description.className = 'hit-card__description';
-          description.dataset.hitDescription = '';
-          description.textContent = item.description || '';
+        const description = document.createElement('p');
+        description.className = 'hit-card__description';
+        description.dataset.hitDescription = '';
+        description.textContent = item.description || '';
 
-          const price = document.createElement('p');
-          price.className = 'hit-card__price';
-          price.dataset.hitPrice = '';
-          price.textContent = priceText;
+        const price = document.createElement('p');
+        price.className = 'hit-card__price';
+        price.dataset.hitPrice = '';
+        price.textContent = priceText;
 
-          const actions = document.createElement('div');
-          actions.className = 'hit-card__actions';
-          item.variants.forEach((variant) => {
-            actions.append(createAddButton('hit-card__add', item, variant));
-          });
-
-          body.append(title, description, price, actions);
-          article.append(media, body);
-          return article;
+        const actions = document.createElement('div');
+        actions.className = 'hit-card__actions';
+        item.variants.forEach((variant) => {
+          actions.append(createAddButton('hit-card__add', item, variant));
         });
+
+        body.append(title, description, price, actions);
+        article.append(media, body);
+        return article;
+      });
 
       list.replaceChildren(...cards);
     }
@@ -189,8 +181,8 @@
       const accordion = document.createElement('div');
       accordion.className = 'menu-accordion__list';
 
-      catalog.categories.forEach((category) => {
-        const categoryItems = catalog.items.filter((item) => item.category === category.id);
+      catalog.categories().forEach((category) => {
+        const categoryItems = catalog.itemsInCategory(category.id);
         const triggerId = `menu-category-${category.id}`;
         const panelId = `menu-panel-${category.id}`;
         const expanded = category.id === 'shawarma';
@@ -242,12 +234,12 @@
           const actions = document.createElement('div');
           actions.className = 'menu-item__actions';
 
-          const isAddon = menuItem.category === 'addons';
+          const isAddon = catalog.isAddon(menuItem);
           menuItem.variants.forEach((variant) => {
             if (isAddon) {
               const price = document.createElement('span');
               price.className = 'menu-item__price';
-              price.textContent = formatPrice(variant.price);
+              price.textContent = catalog.formatPrice(variant.price);
               actions.append(price);
             } else {
               actions.append(createAddButton('menu-item__add', menuItem, variant));
@@ -286,22 +278,18 @@
       const list = document.querySelector('[data-addons-list]');
       if (!list) return;
 
-      const addonsCategory = catalog.categories.find((category) => category.id === 'addons');
-      if (!addonsCategory) return;
-
-      const addonsItems = catalog.items.filter((item) => item.category === addonsCategory.id);
-      const rows = addonsItems.map((item) => {
+      const rows = catalog.addons().map((addon) => {
         const row = document.createElement('li');
         row.className = 'addons__item';
-        row.dataset.itemId = item.id;
+        row.dataset.itemId = addon.id;
 
         const name = document.createElement('span');
         name.className = 'addons__item-name';
-        name.textContent = item.name;
+        name.textContent = addon.name;
 
         const price = document.createElement('span');
         price.className = 'addons__price';
-        price.textContent = formatPrice(item.variants[0].price);
+        price.textContent = catalog.formatPrice(addon.price);
 
         row.append(name, price);
         return row;

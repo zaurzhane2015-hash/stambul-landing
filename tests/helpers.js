@@ -11,10 +11,16 @@ function formatPrice(amount) {
   return `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP)}${NBSP}₽`;
 }
 
-function loadBrowserGlobal(file, globalName) {
+function loadBrowserScripts(files) {
   const sandbox = { window: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox);
-  return sandbox.window[globalName];
+  files.forEach((file) => {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox);
+  });
+  return sandbox.window;
+}
+
+function loadBrowserGlobal(file, globalName) {
+  return loadBrowserScripts([file])[globalName];
 }
 
 function escapeRegExp(value) {
@@ -144,6 +150,7 @@ module.exports = {
   EXPECTED,
   NBSP,
   formatPrice,
+  loadBrowserScripts,
   loadBrowserGlobal,
   escapeRegExp,
   headerCart,
