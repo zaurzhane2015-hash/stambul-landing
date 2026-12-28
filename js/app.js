@@ -14,8 +14,16 @@
   function applyMeta(name) {
     if (!name) return;
 
-    const title = `${name} — шаурма в Адыгейске`;
-    const description = `Шаурмечная «${name}» в Адыгейске: шаурма, гиро, данар, сендвичи, снеки и напитки. Заказ без звонка через мессенджер.`;
+    const isPrivacy = document.body && document.body.dataset.page === 'privacy';
+    const title = isPrivacy
+      ? `Политика обработки персональных данных — ${name}`
+      : `${name} — шаурма в Адыгейске`;
+    const description = isPrivacy
+      ? `Политика обработки персональных данных заведения «${name}»: какие данные используются при оформлении Заказа, зачем и как они обрабатываются без сервера, cookie и трекеров.`
+      : `Шаурмечная «${name}» в Адыгейске: шаурма, гиро, данар, сендвичи, снеки и напитки. Заказ без звонка через мессенджер.`;
+    const logoLabel = isPrivacy
+      ? `${name} — на главную страницу`
+      : `${name} — в начало страницы`;
 
     document.title = title;
 
@@ -32,7 +40,7 @@
     });
 
     document.querySelectorAll('.logo').forEach((logo) => {
-      logo.setAttribute('aria-label', `${name} — в начало страницы`);
+      logo.setAttribute('aria-label', logoLabel);
     });
   }
 

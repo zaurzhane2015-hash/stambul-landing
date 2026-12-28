@@ -6,6 +6,7 @@ const vm = require('vm');
 const { expect } = require('@playwright/test');
 
 const NBSP = '\u00A0';
+const MIN_TOUCH_TARGET = 44;
 
 function formatPrice(amount) {
   return `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP)}${NBSP}₽`;
@@ -129,12 +130,193 @@ async function checkHorizontalOverflow(page) {
   );
 }
 
-async function openHome(page) {
+async function openPage(page, url) {
   const issues = watchPage(page);
-  await page.goto('/');
+  await page.goto(url);
   await page.waitForLoadState('load');
   await waitForFonts(page);
   return issues;
+}
+
+async function openHome(page) {
+  return openPage(page, '/');
+}
+
+function parseCssColor(value) {
+  const match = value.match(/rgba?\(([^)]+)\)/);
+  if (!match) return null;
+  const parts = match[1]
+    .split(/[ ,/]+/)
+    .filter(Boolean)
+    .map(Number);
+  return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] === undefined ? 1 : parts[3] };
+}
+
+function blendColor(foreground, background) {
+  return {
+    r: foreground.r * foreground.a + background.r * (1 - foreground.a),
+    g: foreground.g * foreground.a + background.g * (1 - foreground.a),
+    b: foreground.b * foreground.a + background.b * (1 - foreground.a),
+    a: 1,
+  };
+}
+
+function relativeLuminance(color) {
+  const channel = (value) => {
+    const normalized = value / 255;
+    return normalized <= 0.03928
+      ? normalized / 12.92
+      : Math.pow((normalized + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+}
+
+function contrastRatio(first, second) {
+  const l1 = relativeLuminance(first);
+  const l2 = relativeLuminance(second);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function resolveBackground(layerValues) {
+  let background = { r: 11, g: 11, b: 12, a: 1 };
+  const layers = layerValues.map(parseCssColor).filter(Boolean);
+  for (let index = layers.length - 1; index >= 0; index -= 1) {
+    background = blendColor(layers[index], background);
+  }
+  return background;
+}
+
+async function readFocusIndicator(locator) {
+  const raw = await locator.evaluate((element) => {
+    const backgroundLayers = [];
+    let ancestor = element.parentElement;
+    while (ancestor) {
+      const color = getComputedStyle(ancestor).backgroundColor;
+      if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') backgroundLayers.push(color);
+      ancestor = ancestor.parentElement;
+    }
+
+    const style = getComputedStyle(element);
+    const outlineWidth = Number.parseFloat(style.outlineWidth) || 0;
+    const outlineOffset = Number.parseFloat(style.outlineOffset) || 0;
+    const rect = element.getBoundingClientRect();
+    const outer = {
+      left: rect.left - outlineOffset - outlineWidth,
+      right: rect.right + outlineOffset + outlineWidth,
+      top: rect.top - outlineOffset - outlineWidth,
+      bottom: rect.bottom + outlineOffset + outlineWidth,
+    };
+    let clippedBy = null;
+    let clipAncestor = element.parentElement;
+    while (clipAncestor && clipAncestor !== document.body) {
+      const ancestorStyle = getComputedStyle(clipAncestor);
+      const clipsX = ancestorStyle.overflowX !== 'visible';
+      const clipsY = ancestorStyle.overflowY !== 'visible';
+      if (clipsX || clipsY) {
+        const clipRect = clipAncestor.getBoundingClientRect();
+        if (
+          (clipsX && (outer.left < clipRect.left - 0.5 || outer.right > clipRect.right + 0.5)) ||
+          (clipsY && (outer.top < clipRect.top - 0.5 || outer.bottom > clipRect.bottom + 0.5))
+        ) {
+          clippedBy =
+            typeof clipAncestor.className === 'string'
+              ? clipAncestor.className
+              : clipAncestor.tagName;
+          break;
+        }
+      }
+      clipAncestor = clipAncestor.parentElement;
+    }
+    return {
+      outlineStyle: style.outlineStyle,
+      outlineWidth,
+      outlineColor: style.outlineColor,
+      backgroundLayers,
+      clippedBy,
+    };
+  });
+
+  const background = resolveBackground(raw.backgroundLayers);
+  const outlineColor = parseCssColor(raw.outlineColor) || { r: 0, g: 0, b: 0, a: 0 };
+  return {
+    outlineStyle: raw.outlineStyle,
+    outlineWidth: raw.outlineWidth,
+    contrast: contrastRatio(blendColor(outlineColor, background), background),
+    clippedBy: raw.clippedBy,
+  };
+}
+
+async function expectVisibleFocus(locator, label) {
+  const indicator = await readFocusIndicator(locator);
+  expect(indicator.outlineStyle, `${label}: стиль обводки фокуса`).not.toBe('none');
+  expect(indicator.outlineWidth, `${label}: толщина обводки фокуса`).toBeGreaterThanOrEqual(2);
+  expect(indicator.contrast, `${label}: контраст обводки фокуса с фоном`).toBeGreaterThanOrEqual(3);
+  expect(
+    indicator.clippedBy,
+    `${label}: обводка фокуса не должна обрезаться контейнером`,
+  ).toBeNull();
+}
+
+async function auditContrast(page) {
+  const elements = await page.evaluate(() => {
+    const items = [];
+    for (const element of document.querySelectorAll('body *')) {
+      if (element.closest('svg, script, style, template, noscript')) continue;
+      if (element.closest('button:disabled, input:disabled, textarea:disabled, select:disabled')) {
+        continue;
+      }
+      const text = Array.from(element.childNodes)
+        .filter((node) => node.nodeType === 3)
+        .map((node) => node.textContent.trim())
+        .join(' ')
+        .trim();
+      if (!text) continue;
+      const style = getComputedStyle(element);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number.parseFloat(style.opacity) === 0
+      ) {
+        continue;
+      }
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+
+      const backgroundLayers = [];
+      let ancestor = element;
+      while (ancestor) {
+        const color = getComputedStyle(ancestor).backgroundColor;
+        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') backgroundLayers.push(color);
+        ancestor = ancestor.parentElement;
+      }
+      items.push({
+        tag: element.tagName,
+        className:
+          typeof element.className === 'string' ? element.className : element.className.baseVal,
+        text: text.slice(0, 70),
+        color: style.color,
+        backgroundLayers,
+      });
+    }
+    return items;
+  });
+
+  const problems = [];
+  for (const item of elements) {
+    const foreground = parseCssColor(item.color);
+    if (!foreground) continue;
+    const background = resolveBackground(item.backgroundLayers);
+    const ratio = contrastRatio(blendColor(foreground, background), background);
+    if (ratio < 4.5) {
+      problems.push({
+        tag: item.tag,
+        className: item.className,
+        text: item.text,
+        ratio: Number(ratio.toFixed(2)),
+      });
+    }
+  }
+  return problems;
 }
 
 async function expectImageLoaded(image, src) {
@@ -149,6 +331,7 @@ async function expectImageLoaded(image, src) {
 module.exports = {
   EXPECTED,
   NBSP,
+  MIN_TOUCH_TARGET,
   formatPrice,
   loadBrowserScripts,
   loadBrowserGlobal,
@@ -164,6 +347,9 @@ module.exports = {
   waitForFonts,
   readFontState,
   checkHorizontalOverflow,
+  openPage,
   openHome,
+  expectVisibleFocus,
+  auditContrast,
   expectImageLoaded,
 };
