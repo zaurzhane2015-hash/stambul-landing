@@ -182,7 +182,7 @@
             </span>
             <div class="advantage__body">
               <h3 class="advantage__title">Заказ без звонка</h3>
-              <p class="advantage__text">Через мессенджер — Telegram или WhatsApp.</p>
+              <p class="advantage__text">Через мессенджер — без звонка.</p>
             </div>
           </li>
         </ul>
@@ -401,8 +401,9 @@
       </div>
 
       <div class="order-form__actions">
-        <button class="btn btn--primary order-form__action" type="submit">Отправить в Telegram</button>
-        <button class="btn btn--ghost order-form__action" type="button" data-send-whatsapp>Отправить в WhatsApp</button>
+        <button class="btn btn--primary order-form__action" type="submit" data-send-primary>Отправить в Telegram</button>
+        <button class="btn btn--ghost order-form__action" type="button" data-send-max hidden>Отправить в MAX</button>
+        <button class="btn btn--ghost order-form__action" type="button" data-send-whatsapp hidden>Отправить в WhatsApp</button>
         <button class="btn btn--text order-form__action" type="button" data-copy-order>Скопировать заказ</button>
       </div>
       <p class="order-form__status" data-order-status aria-live="polite" aria-atomic="true"></p>

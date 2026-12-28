@@ -3,7 +3,7 @@
 /*
  * Корзина и оформление заказа: выдвижная панель-модалка, строки Корзины,
  * форма оформления, валидация, предпросмотр состава, отправка Текста заказа
- * в Telegram и WhatsApp, копирование в буфер обмена и запасные сценарии.
+ * в MAX, Telegram и WhatsApp, копирование в буфер обмена и запасные сценарии.
  *
  * Состояние Корзины (строки, слияние, цены, сохранение) живёт в отдельном
  * модуле js/cart-state.js; сюда передаётся адаптер localStorage с ключом
@@ -101,6 +101,10 @@
   const statusElement = orderForm ? orderForm.querySelector('[data-order-status]') : null;
   const manualCopyBlock = orderForm ? orderForm.querySelector('[data-manual-copy]') : null;
   const manualCopyText = orderForm ? orderForm.querySelector('[data-manual-copy-text]') : null;
+  const primaryButton = orderForm ? orderForm.querySelector('[data-send-primary]') : null;
+  const maxButton = orderForm ? orderForm.querySelector('[data-send-max]') : null;
+  const whatsappButton = orderForm ? orderForm.querySelector('[data-send-whatsapp]') : null;
+  let telegramIsPrimary = true;
 
   if (orderForm) {
     ORDER_FIELDS.forEach((field) => {
@@ -235,6 +239,21 @@
     return String(getConfig().telegramUsername || '').trim().replace(/^@+/, '');
   }
 
+  function getMaxProfileUrl() {
+    return String(getConfig().maxProfileUrl || '').trim();
+  }
+
+  function configureOrderForm() {
+    if (!orderForm) return;
+    telegramIsPrimary = Boolean(getTelegramUsername());
+    const hasWhatsApp = Boolean(getWhatsAppDigits());
+    if (primaryButton) {
+      primaryButton.textContent = telegramIsPrimary ? 'Отправить в Telegram' : 'Отправить в MAX';
+    }
+    if (maxButton) maxButton.hidden = !telegramIsPrimary;
+    if (whatsappButton) whatsappButton.hidden = !hasWhatsApp;
+  }
+
   function getOrderText() {
     const siteName = getSiteName();
     const isDelivery = getFulfillment() === 'delivery';
@@ -265,19 +284,23 @@
 
   const MANUAL_COPY_MESSAGE =
     'Не удалось скопировать автоматически — выделите текст заказа и скопируйте его вручную (Ctrl+C или ⌘C).';
+  const MAX_OPENED_MESSAGE =
+    'Чат в MAX открыт. Текст заказа скопирован — вставьте его в сообщение';
+  const MAX_SHARE_URL = 'https://max.ru/:share';
+
+  function orderUrl(baseUrl, orderText) {
+    return `${baseUrl}?text=${encodeURIComponent(orderText)}`;
+  }
 
   const TELEGRAM = {
-    label: 'Telegram',
     getRecipient: getTelegramUsername,
     buildUrl: (username, orderText) =>
-      `https://t.me/${encodeURIComponent(username)}?text=${encodeURIComponent(orderText)}`,
+      orderUrl(`https://t.me/${encodeURIComponent(username)}`, orderText),
   };
 
   const WHATSAPP = {
-    label: 'WhatsApp',
     getRecipient: getWhatsAppDigits,
-    buildUrl: (digits, orderText) =>
-      `https://wa.me/${digits}?text=${encodeURIComponent(orderText)}`,
+    buildUrl: (digits, orderText) => orderUrl(`https://wa.me/${digits}`, orderText),
   };
 
   function setOrderStatus(message) {
@@ -348,23 +371,9 @@
     return fallbackCopyText(text);
   }
 
-  async function copyForUnconfiguredMessenger(messenger, orderText) {
-    const copied = await copyToClipboard(orderText);
-    if (!copied) {
-      showCopyFailure(orderText, `${messenger} ещё не подключён. ${MANUAL_COPY_MESSAGE}`);
-      return;
-    }
-    setOrderStatus(
-      `${messenger} ещё не подключён. Текст заказа скопирован — отправьте его в чат «${getSiteName()}» в ${messenger}`,
-    );
-  }
-
-  async function sendOrderToMessenger(messenger, orderText) {
+  function sendOrderToMessenger(messenger, orderText) {
     const recipient = messenger.getRecipient();
-    if (!recipient) {
-      await copyForUnconfiguredMessenger(messenger.label, orderText);
-      return;
-    }
+    if (!recipient) return;
     window.open(messenger.buildUrl(recipient, orderText), '_blank', 'noopener');
   }
 
@@ -376,12 +385,30 @@
     return sendOrderToMessenger(WHATSAPP, orderText);
   }
 
-  async function copyOrder(orderText) {
+  async function copyOrShowManual(orderText, failureMessage) {
     const copied = await copyToClipboard(orderText);
-    if (!copied) {
-      showCopyFailure(orderText, MANUAL_COPY_MESSAGE);
-      return;
+    if (!copied) showCopyFailure(orderText, failureMessage);
+    return copied;
+  }
+
+  async function copyMaxOrderAndReport(orderText) {
+    const copied = await copyOrShowManual(orderText, `Чат в MAX открыт. ${MANUAL_COPY_MESSAGE}`);
+    if (copied) setOrderStatus(MAX_OPENED_MESSAGE);
+  }
+
+  function sendMax(orderText) {
+    const profileUrl = getMaxProfileUrl();
+    if (!profileUrl) {
+      window.open(orderUrl(MAX_SHARE_URL, orderText), '_blank', 'noopener');
+      return undefined;
     }
+    // Вкладку открываем синхронно в обработчике клика, до асинхронного копирования.
+    window.open(profileUrl, '_blank', 'noopener');
+    return copyMaxOrderAndReport(orderText);
+  }
+
+  async function copyOrder(orderText) {
+    if (!(await copyOrShowManual(orderText, MANUAL_COPY_MESSAGE))) return;
     setOrderStatus('');
     showToast('Заказ скопирован');
   }
@@ -914,12 +941,19 @@
   }
 
   if (orderForm) {
+    configureOrderForm();
+
     orderForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      void runOrderAction(sendTelegram);
+      void runOrderAction(telegramIsPrimary ? sendTelegram : sendMax);
     });
 
-    const whatsappButton = orderForm.querySelector('[data-send-whatsapp]');
+    if (maxButton) {
+      maxButton.addEventListener('click', () => {
+        void runOrderAction(sendMax);
+      });
+    }
+
     if (whatsappButton) {
       whatsappButton.addEventListener('click', () => {
         void runOrderAction(sendWhatsApp);

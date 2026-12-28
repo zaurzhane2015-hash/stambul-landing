@@ -393,7 +393,8 @@ test.describe('Hero, преимущества и футер', () => {
     expect(text).toMatch(/Два размера/i);
     expect(text).toMatch(/Добавки на выбор/i);
     expect(text).toMatch(/Заказ без звонка/i);
-    expect(text).toMatch(/мессенджер/i);
+    expect(text).toMatch(/Через мессенджер — без звонка\./i);
+    expect(text).not.toMatch(/Telegram или WhatsApp/i);
   });
 
   test('футер показывает часы, адрес и кликабельный телефон', async ({ page }) => {
@@ -494,10 +495,15 @@ test.describe('Конфигурация заведения', () => {
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('в конфигурации есть временный @username Telegram и комментарий на русском', async () => {
+  test('в конфигурации есть тестовые контакты Telegram/WhatsApp, пустой maxProfileUrl и комментарии на русском', async () => {
     const configSource = fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8');
 
     expect(configSource).toMatch(/telegramUsername\s*:\s*['"]chronos1231['"]/);
+    expect(configSource).toMatch(/whatsapp\s*:\s*['"]89891433775['"]/);
+    expect(configSource).toMatch(/maxProfileUrl\s*:\s*['"]{2}/);
+    expect(configSource).toMatch(
+      /\/\/[^\n]*[А-Яа-яЁё][^\n]*\n\s*maxProfileUrl\s*:/,
+    );
     expect(configSource).toMatch(/\/\/[^\n]*[А-Яа-яЁё][^\n]*/);
     expect(configSource).toMatch(/комментар|укажите|впишите|username/i);
     expect(configSource).toMatch(/phone\s*:/);
