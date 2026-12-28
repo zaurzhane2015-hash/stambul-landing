@@ -14,6 +14,7 @@ const {
   expandCategory,
   checkHorizontalOverflow,
   openHome,
+  expectVisibleFocus,
 } = require('./helpers');
 
 const CONFIG = loadBrowserGlobal('js/config.js', 'STAMBUL_CONFIG');
@@ -1122,5 +1123,69 @@ test.describe('Telegram, копирование и запасные сценар
     expect(issues.requests.slice(initialRequests)).toEqual([]);
     await popup.close();
     expect(issues.consoleErrors).toEqual([]);
+  });
+
+  test('строка согласия видна под кнопками формы, открывает политику в новой вкладке без потери Корзины и без чекбокса', async ({
+    page,
+  }) => {
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+
+    const form = dialog.locator('[data-order-form]');
+    const consent = form.locator('.order-form__consent');
+    await expect(consent).toBeVisible();
+    await expect(consent).toHaveText(
+      'Отправляя заказ, вы соглашаетесь с политикой обработки персональных данных.',
+    );
+
+    const orderCheck = await form.evaluate((element) => {
+      const children = Array.from(element.children);
+      const actionsIndex = children.findIndex((child) =>
+        child.classList.contains('order-form__actions'),
+      );
+      const consentIndex = children.findIndex((child) =>
+        child.classList.contains('order-form__consent'),
+      );
+      const statusIndex = children.findIndex((child) => child.hasAttribute('data-order-status'));
+      const manualIndex = children.findIndex((child) => child.hasAttribute('data-manual-copy'));
+      return { actionsIndex, consentIndex, statusIndex, manualIndex };
+    });
+    expect(orderCheck.actionsIndex).toBeGreaterThanOrEqual(0);
+    expect(orderCheck.consentIndex).toBe(orderCheck.actionsIndex + 1);
+    expect(orderCheck.consentIndex).toBeLessThan(orderCheck.statusIndex);
+    expect(orderCheck.consentIndex).toBeLessThan(orderCheck.manualIndex);
+
+    await expect(form.locator('input[type="checkbox"]')).toHaveCount(0);
+
+    const link = consent.getByRole('link', { name: 'политикой обработки персональных данных' });
+    await expect(link).toHaveCount(1);
+    await expect(link).toHaveAttribute('href', 'privacy.html');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener');
+
+    const copyButton = form.getByRole('button', { name: 'Скопировать заказ' });
+    await copyButton.focus();
+    await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
+    await expectVisibleFocus(link, 'ссылка в строке согласия');
+
+    await orderField(dialog, 'Имя').fill('Иван');
+    await orderField(dialog, 'Телефон').fill('+7 900 123-45-67');
+    await orderField(dialog, 'Комментарий').fill('Без лука');
+
+    const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await popup.waitForLoadState('load');
+    expect(popup.url()).toContain('privacy.html');
+    await expect(popup.locator('h1')).toHaveText('Политика обработки персональных данных');
+    await popup.close();
+
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+    await expect(orderField(dialog, 'Телефон')).toHaveValue('+7 900 123-45-67');
+    await expect(orderField(dialog, 'Комментарий')).toHaveValue('Без лука');
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
   });
 });

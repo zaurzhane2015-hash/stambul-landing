@@ -12,6 +12,7 @@ const {
   checkHorizontalOverflow,
   openHome,
   expectImageLoaded,
+  expectVisibleFocus,
 } = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -412,6 +413,33 @@ test.describe('Hero, преимущества и футер', () => {
 
     const footerText = (await footer.innerText()).replace(/\s+/g, ' ');
     expect(footerText).toContain('Стамбул');
+  });
+
+  test('в нижней строке футера есть ссылка на политику, открывающаяся в той же вкладке', async ({
+    page,
+  }) => {
+    const issues = await openHome(page);
+
+    const bottom = page.locator('footer#contacts .site-footer__bottom');
+    const policyLink = bottom.getByRole('link', {
+      name: 'Политика обработки персональных данных',
+    });
+    await expect(policyLink).toHaveCount(1);
+    await expect(policyLink).toBeVisible();
+    await expect(policyLink).toHaveAttribute('href', 'privacy.html');
+    await expect(policyLink).not.toHaveAttribute('target', /.+/);
+
+    await policyLink.focus();
+    await expect(policyLink).toBeFocused();
+    await expectVisibleFocus(policyLink, 'ссылка на политику в футере');
+
+    await policyLink.click();
+    await page.waitForLoadState('load');
+    expect(page.url()).toContain('privacy.html');
+    await expect(page.locator('h1')).toHaveText('Политика обработки персональных данных');
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
   });
 });
 
