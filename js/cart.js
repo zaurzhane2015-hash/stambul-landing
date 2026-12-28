@@ -284,22 +284,24 @@
 
   const MANUAL_COPY_MESSAGE =
     'Не удалось скопировать автоматически — выделите текст заказа и скопируйте его вручную (Ctrl+C или ⌘C).';
+  const MAX_OPENED_MESSAGE =
+    'Чат в MAX открыт. Текст заказа скопирован — вставьте его в сообщение';
+  const MAX_SHARE_URL = 'https://max.ru/:share';
+
+  function orderUrl(baseUrl, orderText) {
+    return `${baseUrl}?text=${encodeURIComponent(orderText)}`;
+  }
 
   const TELEGRAM = {
-    label: 'Telegram',
     getRecipient: getTelegramUsername,
     buildUrl: (username, orderText) =>
-      `https://t.me/${encodeURIComponent(username)}?text=${encodeURIComponent(orderText)}`,
+      orderUrl(`https://t.me/${encodeURIComponent(username)}`, orderText),
   };
 
   const WHATSAPP = {
-    label: 'WhatsApp',
     getRecipient: getWhatsAppDigits,
-    buildUrl: (digits, orderText) =>
-      `https://wa.me/${digits}?text=${encodeURIComponent(orderText)}`,
+    buildUrl: (digits, orderText) => orderUrl(`https://wa.me/${digits}`, orderText),
   };
-
-  const MAX_SHARE_URL = 'https://max.ru/:share';
 
   function setOrderStatus(message) {
     if (!statusElement) return;
@@ -383,19 +385,21 @@
     return sendOrderToMessenger(WHATSAPP, orderText);
   }
 
-  async function copyMaxOrderAndReport(orderText) {
+  async function copyOrShowManual(orderText, failureMessage) {
     const copied = await copyToClipboard(orderText);
-    if (!copied) {
-      showCopyFailure(orderText, `Чат в MAX открыт. ${MANUAL_COPY_MESSAGE}`);
-      return;
-    }
-    setOrderStatus('Чат в MAX открыт. Текст заказа скопирован — вставьте его в сообщение');
+    if (!copied) showCopyFailure(orderText, failureMessage);
+    return copied;
+  }
+
+  async function copyMaxOrderAndReport(orderText) {
+    const copied = await copyOrShowManual(orderText, `Чат в MAX открыт. ${MANUAL_COPY_MESSAGE}`);
+    if (copied) setOrderStatus(MAX_OPENED_MESSAGE);
   }
 
   function sendMax(orderText) {
     const profileUrl = getMaxProfileUrl();
     if (!profileUrl) {
-      window.open(`${MAX_SHARE_URL}?text=${encodeURIComponent(orderText)}`, '_blank', 'noopener');
+      window.open(orderUrl(MAX_SHARE_URL, orderText), '_blank', 'noopener');
       return undefined;
     }
     // Вкладку открываем синхронно в обработчике клика, до асинхронного копирования.
@@ -404,11 +408,7 @@
   }
 
   async function copyOrder(orderText) {
-    const copied = await copyToClipboard(orderText);
-    if (!copied) {
-      showCopyFailure(orderText, MANUAL_COPY_MESSAGE);
-      return;
-    }
+    if (!(await copyOrShowManual(orderText, MANUAL_COPY_MESSAGE))) return;
     setOrderStatus('');
     showToast('Заказ скопирован');
   }

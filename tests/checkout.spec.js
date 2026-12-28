@@ -99,34 +99,38 @@ function expectedOrderText({ delivery = false, comment = '' } = {}) {
   return lines.join('\n');
 }
 
-async function stubWhatsApp(context) {
-  await context.route('https://wa.me/**', (route) =>
+async function stubMessenger(context, pattern, title) {
+  await context.route(pattern, (route) =>
     route.fulfill({
       status: 200,
       contentType: 'text/html; charset=utf-8',
-      body: '<!doctype html><title>WhatsApp stub</title>',
+      body: `<!doctype html><title>${title} stub</title>`,
     }),
   );
+}
+
+async function stubWhatsApp(context) {
+  await stubMessenger(context, 'https://wa.me/**', 'WhatsApp');
 }
 
 async function stubTelegram(context) {
-  await context.route('https://t.me/**', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'text/html; charset=utf-8',
-      body: '<!doctype html><title>Telegram stub</title>',
-    }),
-  );
+  await stubMessenger(context, 'https://t.me/**', 'Telegram');
 }
 
 async function stubMax(context) {
-  await context.route('https://max.ru/**', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'text/html; charset=utf-8',
-      body: '<!doctype html><title>MAX stub</title>',
-    }),
-  );
+  await stubMessenger(context, 'https://max.ru/**', 'MAX');
+}
+
+async function blockClipboard(page) {
+  await page.addInitScript(() => {
+    if (navigator.clipboard) {
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        configurable: true,
+        value: () => Promise.reject(new Error('Clipboard unavailable')),
+      });
+    }
+    Document.prototype.execCommand = () => false;
+  });
 }
 
 async function overrideConfig(context, overrides) {
@@ -435,15 +439,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
   }) => {
     await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
-    await page.addInitScript(() => {
-      if (navigator.clipboard) {
-        Object.defineProperty(navigator.clipboard, 'writeText', {
-          configurable: true,
-          value: () => Promise.reject(new Error('Clipboard unavailable')),
-        });
-      }
-      Document.prototype.execCommand = () => false;
-    });
+    await blockClipboard(page);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
     await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
@@ -897,15 +893,7 @@ test.describe('Telegram, копирование и запасные сценар
   test('если копирование недоступно, показывается поле с выделенным Текстом заказа и просьбой скопировать вручную', async ({
     page,
   }) => {
-    await page.addInitScript(() => {
-      if (navigator.clipboard) {
-        Object.defineProperty(navigator.clipboard, 'writeText', {
-          configurable: true,
-          value: () => Promise.reject(new Error('Clipboard unavailable')),
-        });
-      }
-      Document.prototype.execCommand = () => false;
-    });
+    await blockClipboard(page);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
     await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
