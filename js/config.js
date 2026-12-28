@@ -21,9 +21,9 @@ window.STAMBUL_CONFIG = {
   whatsapp: '89891433775',
   // Временный получатель заказов в Telegram; впишите @username заведения (без @).
   telegramUsername: 'chronos1231',
-  // Полная https-ссылка на профиль или чат заведения в MAX. Пока пусто —
+  // Полная https-ссылка на профиль или чат заведения в MAX. Если пусто —
   // открывается официальный экран «Отправить в MAX» с подставленным Текстом заказа.
-  maxProfileUrl: '',
+  maxProfileUrl: 'https://max.ru/u/f9LHodD0cOIZORMWL3Gip7bFRQi_xoWCVIh68i2rW3FRs172U6KRvPlaPCY',
   address: 'Республика Адыгея, Адыгейск, проспект Ленина',
   hours: 'пн–пт 10:00–22:00, сб–вс выходной',
 };

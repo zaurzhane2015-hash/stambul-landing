@@ -523,12 +523,12 @@ test.describe('Конфигурация заведения', () => {
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('в конфигурации есть тестовые контакты Telegram/WhatsApp, пустой maxProfileUrl и комментарии на русском', async () => {
+  test('в конфигурации есть тестовые контакты Telegram/WhatsApp, заполненный maxProfileUrl и комментарии на русском', async () => {
     const configSource = fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8');
 
     expect(configSource).toMatch(/telegramUsername\s*:\s*['"]chronos1231['"]/);
     expect(configSource).toMatch(/whatsapp\s*:\s*['"]89891433775['"]/);
-    expect(configSource).toMatch(/maxProfileUrl\s*:\s*['"]{2}/);
+    expect(configSource).toMatch(/maxProfileUrl\s*:\s*['"]https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+['"]/);
     expect(configSource).toMatch(
       /\/\/[^\n]*[А-Яа-яЁё][^\n]*\n\s*maxProfileUrl\s*:/,
     );

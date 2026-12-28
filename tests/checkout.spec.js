@@ -288,7 +288,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
   });
 
   test('без Telegram главная кнопка и Enter отправляют Заказ в MAX', async ({ page, context }) => {
-    await overrideConfig(context, { telegramUsername: '' });
+    await overrideConfig(context, { telegramUsername: '', maxProfileUrl: '' });
     await stubMax(context);
     const popups = countPopups(context);
     const issues = await openHome(page);
@@ -324,6 +324,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
+    await overrideConfig(context, { maxProfileUrl: '' });
     await stubMax(context);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
@@ -357,6 +358,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
+    await overrideConfig(context, { maxProfileUrl: '' });
     await stubMax(context);
     const issues = await openHome(page);
     await hitAddButton(page, GYRO.name).click();
