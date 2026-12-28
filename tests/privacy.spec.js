@@ -5,10 +5,14 @@ const { pathToFileURL } = require('url');
 const { test, expect } = require('@playwright/test');
 const {
   EXPECTED,
+  MIN_TOUCH_TARGET,
   watchPage,
   waitForFonts,
   readFontState,
   checkHorizontalOverflow,
+  openPage,
+  expectVisibleFocus,
+  auditContrast,
 } = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -16,176 +20,9 @@ const PRIVACY_FILE_URL = pathToFileURL(path.join(ROOT, 'privacy.html')).href;
 const POLICY_TITLE = 'Политика обработки персональных данных — Стамбул';
 const POLICY_HEADING = 'Политика обработки персональных данных';
 const POLICY_DATE = '28.12.2026';
-const MIN_TOUCH_TARGET = 44;
-
-function parseCssColor(value) {
-  const match = value.match(/rgba?\(([^)]+)\)/);
-  if (!match) return null;
-  const parts = match[1]
-    .split(/[ ,/]+/)
-    .filter(Boolean)
-    .map(Number);
-  return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] === undefined ? 1 : parts[3] };
-}
-
-function blendColor(foreground, background) {
-  return {
-    r: foreground.r * foreground.a + background.r * (1 - foreground.a),
-    g: foreground.g * foreground.a + background.g * (1 - foreground.a),
-    b: foreground.b * foreground.a + background.b * (1 - foreground.a),
-    a: 1,
-  };
-}
-
-function relativeLuminance(color) {
-  const channel = (value) => {
-    const normalized = value / 255;
-    return normalized <= 0.03928
-      ? normalized / 12.92
-      : Math.pow((normalized + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
-}
-
-function contrastRatio(first, second) {
-  const l1 = relativeLuminance(first);
-  const l2 = relativeLuminance(second);
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
-
-function resolveBackground(layerValues) {
-  let background = { r: 11, g: 11, b: 12, a: 1 };
-  const layers = layerValues.map(parseCssColor).filter(Boolean);
-  for (let index = layers.length - 1; index >= 0; index -= 1) {
-    background = blendColor(layers[index], background);
-  }
-  return background;
-}
-
-async function auditContrast(page) {
-  const elements = await page.evaluate(() => {
-    const items = [];
-    for (const element of document.querySelectorAll('body *')) {
-      if (element.closest('svg, script, style, template, noscript')) continue;
-      const text = Array.from(element.childNodes)
-        .filter((node) => node.nodeType === 3)
-        .map((node) => node.textContent.trim())
-        .join(' ')
-        .trim();
-      if (!text) continue;
-      const style = getComputedStyle(element);
-      if (
-        style.display === 'none' ||
-        style.visibility === 'hidden' ||
-        Number.parseFloat(style.opacity) === 0
-      ) {
-        continue;
-      }
-      const rect = element.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-
-      const backgroundLayers = [];
-      let ancestor = element;
-      while (ancestor) {
-        const color = getComputedStyle(ancestor).backgroundColor;
-        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') backgroundLayers.push(color);
-        ancestor = ancestor.parentElement;
-      }
-      items.push({
-        tag: element.tagName,
-        className:
-          typeof element.className === 'string' ? element.className : element.className.baseVal,
-        text: text.slice(0, 70),
-        color: style.color,
-        backgroundLayers,
-      });
-    }
-    return items;
-  });
-
-  const problems = [];
-  for (const item of elements) {
-    const foreground = parseCssColor(item.color);
-    if (!foreground) continue;
-    const background = resolveBackground(item.backgroundLayers);
-    const ratio = contrastRatio(blendColor(foreground, background), background);
-    if (ratio < 4.5) {
-      problems.push({
-        tag: item.tag,
-        className: item.className,
-        text: item.text,
-        ratio: Number(ratio.toFixed(2)),
-      });
-    }
-  }
-  return problems;
-}
-
-async function expectVisibleFocus(locator, label) {
-  const raw = await locator.evaluate((element) => {
-    const backgroundLayers = [];
-    let ancestor = element.parentElement;
-    while (ancestor) {
-      const color = getComputedStyle(ancestor).backgroundColor;
-      if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') backgroundLayers.push(color);
-      ancestor = ancestor.parentElement;
-    }
-
-    const style = getComputedStyle(element);
-    const outlineWidth = Number.parseFloat(style.outlineWidth) || 0;
-    const outlineOffset = Number.parseFloat(style.outlineOffset) || 0;
-    const rect = element.getBoundingClientRect();
-    const outer = {
-      left: rect.left - outlineOffset - outlineWidth,
-      right: rect.right + outlineOffset + outlineWidth,
-      top: rect.top - outlineOffset - outlineWidth,
-      bottom: rect.bottom + outlineOffset + outlineWidth,
-    };
-    let clippedBy = null;
-    let clipAncestor = element.parentElement;
-    while (clipAncestor && clipAncestor !== document.body) {
-      const ancestorStyle = getComputedStyle(clipAncestor);
-      const clipsX = ancestorStyle.overflowX !== 'visible';
-      const clipsY = ancestorStyle.overflowY !== 'visible';
-      if (clipsX || clipsY) {
-        const clipRect = clipAncestor.getBoundingClientRect();
-        if (
-          (clipsX && (outer.left < clipRect.left - 0.5 || outer.right > clipRect.right + 0.5)) ||
-          (clipsY && (outer.top < clipRect.top - 0.5 || outer.bottom > clipRect.bottom + 0.5))
-        ) {
-          clippedBy =
-            typeof clipAncestor.className === 'string'
-              ? clipAncestor.className
-              : clipAncestor.tagName;
-          break;
-        }
-      }
-      clipAncestor = clipAncestor.parentElement;
-    }
-    return {
-      outlineStyle: style.outlineStyle,
-      outlineWidth,
-      outlineColor: style.outlineColor,
-      backgroundLayers,
-      clippedBy,
-    };
-  });
-
-  const background = resolveBackground(raw.backgroundLayers);
-  const outlineColor = parseCssColor(raw.outlineColor) || { r: 0, g: 0, b: 0, a: 0 };
-  const contrast = contrastRatio(blendColor(outlineColor, background), background);
-  expect(raw.outlineStyle, `${label}: стиль обводки фокуса`).not.toBe('none');
-  expect(raw.outlineWidth, `${label}: толщина обводки фокуса`).toBeGreaterThanOrEqual(2);
-  expect(contrast, `${label}: контраст обводки фокуса с фоном`).toBeGreaterThanOrEqual(3);
-  expect(raw.clippedBy, `${label}: обводка фокуса не должна обрезаться`).toBeNull();
-}
 
 async function openPrivacy(page) {
-  const issues = watchPage(page);
-  await page.goto('/privacy.html');
-  await page.waitForLoadState('load');
-  await waitForFonts(page);
-  return issues;
+  return openPage(page, '/privacy.html');
 }
 
 test.describe('Страница политики обработки персональных данных', () => {
@@ -495,7 +332,7 @@ test.describe('Страница политики обработки персон
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('ссылки доступны с клавиатуры, имеют понятные подписи и видимый фокус', async ({ page }) => {
+  test('все ссылки доступны по Tab, имеют понятные подписи и видимый фокус', async ({ page }) => {
     const issues = await openPrivacy(page);
 
     const links = await page.locator('a[href]').evaluateAll((elements) =>
@@ -504,41 +341,28 @@ test.describe('Страница политики обработки персон
         label: (element.getAttribute('aria-label') || element.textContent || '').trim(),
       })),
     );
-    expect(links.length).toBeGreaterThanOrEqual(5);
+    expect(links.length).toBe(9);
     for (const link of links) {
       expect(link.label.length, `пустая подпись у ссылки ${link.href}`).toBeGreaterThan(2);
     }
 
-    const expectedSequence = [
-      ['skip-link', '.skip-link'],
-      ['логотип в шапке', 'body > header .logo'],
-      ['кнопка «На главную» в шапке', 'body > header .privacy-back'],
-      ['телефон в разделе оператора', '#policy-operator ~ .privacy-facts a[href^="tel:"]'],
-      ['телефон в разделе прав', 'a.privacy__link'],
+    const tabSequence = [
+      ['skip-link', page.locator('.skip-link')],
+      ['логотип в шапке', page.locator('body > header .logo')],
+      ['кнопка «На главную» в шапке', page.locator('body > header .privacy-back')],
+      ['телефон в разделе оператора', page.locator('section[aria-labelledby="policy-operator"] a[href^="tel:"]')],
+      ['телефон в разделе прав', page.locator('section[aria-labelledby="policy-rights"] a[href^="tel:"]')],
+      ['кнопка «Вернуться на главную»', page.locator('.privacy-page__actions a[href="index.html"]')],
+      ['логотип в футере', page.locator('footer .logo')],
+      ['телефон в футере', page.locator('footer a[href^="tel:"]')],
+      ['ссылка «На главную» в футере', page.locator('footer .site-footer__link')],
     ];
 
-    for (let step = 0; step < 3; step += 1) {
+    for (const [label, locator] of tabSequence) {
       await page.keyboard.press('Tab');
-      const [, selector] = expectedSequence[step];
-      const locator = page.locator(selector).first();
-      await expect(locator, `шаг Tab ${step + 1}: ${expectedSequence[step][0]}`).toBeFocused();
-      await expectVisibleFocus(locator, expectedSequence[step][0]);
+      await expect(locator, `порядок Tab: ${label}`).toBeFocused();
+      await expectVisibleFocus(locator, label);
     }
-
-    const phoneLink = page.locator('main a[href^="tel:"]').first();
-    await phoneLink.focus();
-    await expect(phoneLink).toBeFocused();
-    await expectVisibleFocus(phoneLink, 'ссылка на телефон в тексте политики');
-
-    const bottomHome = page.locator('.privacy-page__actions a[href="index.html"]');
-    await bottomHome.focus();
-    await expect(bottomHome).toBeFocused();
-    await expectVisibleFocus(bottomHome, 'кнопка «Вернуться на главную»');
-
-    const footerHome = page.locator('footer .site-footer__link');
-    await footerHome.focus();
-    await expect(footerHome).toBeFocused();
-    await expectVisibleFocus(footerHome, 'ссылка «На главную» в футере');
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);

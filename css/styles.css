@@ -2297,6 +2297,23 @@ body > footer:focus {
   color: var(--yellow);
 }
 
+@media (max-width: 860px) {
+  .site-footer__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .site-footer__brand {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 520px) {
+  .site-footer__grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+}
+
 /* Страница политики обработки персональных данных */
 
 .privacy-back {
@@ -2414,14 +2431,14 @@ body > footer:focus {
   font-style: normal;
 }
 
-.privacy__link {
+.privacy-page__link {
   color: var(--yellow);
   text-decoration: underline;
   text-underline-offset: 3px;
   transition: color 0.2s ease;
 }
 
-.privacy__link:hover {
+.privacy-page__link:hover {
   color: var(--yellow-soft);
 }
 
@@ -2446,23 +2463,6 @@ body > footer:focus {
 
   .privacy-facts__row {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 860px) {
-  .site-footer__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .site-footer__brand {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (max-width: 520px) {
-  .site-footer__grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
   }
 }
 
