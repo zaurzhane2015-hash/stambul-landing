@@ -322,11 +322,27 @@ test.describe('Адаптивность 360 px', () => {
 
     const submitButtons = [
       'Отправить в Telegram',
+      'Отправить в MAX',
       'Отправить в WhatsApp',
       'Скопировать заказ',
     ];
+    const actionBoxes = [];
     for (const name of submitButtons) {
-      await expectWithinViewport(dialog.getByRole('button', { name }), `кнопка «${name}»`, MIN_TOUCH_TARGET);
+      const button = dialog.getByRole('button', { name });
+      await expectWithinViewport(button, `кнопка «${name}»`, MIN_TOUCH_TARGET);
+      actionBoxes.push(await button.boundingBox());
+    }
+    for (let index = 1; index < actionBoxes.length; index += 1) {
+      const previous = actionBoxes[index - 1];
+      const current = actionBoxes[index];
+      expect(
+        current.y,
+        `кнопка «${submitButtons[index]}» должна идти в столбик под предыдущей`,
+      ).toBeGreaterThanOrEqual(previous.y + previous.height - 1);
+      expect(
+        Math.abs(current.x - previous.x),
+        `кнопка «${submitButtons[index]}» должна быть в той же колонке`,
+      ).toBeLessThanOrEqual(1);
     }
 
     const plus = line.getByRole('button', { name: /Увеличить/ });
@@ -937,6 +953,7 @@ test.describe('Семантика, доступность и контент', ()
       phone: '+7 900 000-00-00',
       whatsapp: '79000000000',
       telegramUsername: '',
+      maxProfileUrl: '',
       address: 'Тестовый адрес, 1',
       hours: 'ежедневно 09:00–21:00',
     };
@@ -1018,7 +1035,7 @@ test.describe('Семантика, доступность и контент', ()
       })),
     );
     const socialPattern =
-      /(t\.me|telegram\.me|wa\.me|whatsapp\.com|vk\.com|vk\.ru|instagram\.com|facebook\.com|ok\.ru|tiktok\.com|youtube\.com|twitter\.com|x\.com)/i;
+      /(t\.me|telegram\.me|wa\.me|whatsapp\.com|max\.ru|vk\.com|vk\.ru|instagram\.com|facebook\.com|ok\.ru|tiktok\.com|youtube\.com|twitter\.com|x\.com)/i;
     for (const link of links) {
       expect(link.href, `ссылка на соцсеть или мессенджер в разметке: ${link.text}`).not.toMatch(
         socialPattern,

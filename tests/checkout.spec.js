@@ -119,6 +119,16 @@ async function stubTelegram(context) {
   );
 }
 
+async function stubMax(context) {
+  await context.route('https://max.ru/**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><title>MAX stub</title>',
+    }),
+  );
+}
+
 async function overrideConfig(context, overrides) {
   const patch = Object.entries(overrides)
     .map(([key, value]) => `window.STAMBUL_CONFIG[${JSON.stringify(key)}] = ${JSON.stringify(value)};`)
@@ -163,20 +173,7 @@ function countPopups(context) {
   return counter;
 }
 
-const UNCONFIGURED_CHANNELS = [
-  {
-    name: 'Telegram',
-    configKey: 'telegramUsername',
-    buttonName: 'Отправить в Telegram',
-    fill: {},
-  },
-  {
-    name: 'WhatsApp',
-    configKey: 'whatsapp',
-    buttonName: 'Отправить в WhatsApp',
-    fill: { delivery: true, comment: 'без лука' },
-  },
-];
+const MAX_PROFILE_URL = 'https://max.ru/u/stambul_demo';
 
 function expectedWhatsAppUrl(text) {
   return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
@@ -185,6 +182,337 @@ function expectedWhatsAppUrl(text) {
 function expectedTelegramUrl(text, username = TELEGRAM_USERNAME) {
   return `https://t.me/${username}?text=${encodeURIComponent(text)}`;
 }
+
+function expectedMaxShareUrl(text) {
+  return `https://max.ru/:share?text=${encodeURIComponent(text)}`;
+}
+
+const MAX_OPENED_STATUS =
+  'Чат в MAX открыт. Текст заказа скопирован — вставьте его в сообщение';
+
+const CHANNEL_MATRIX = [
+  {
+    name: 'все каналы',
+    config: {},
+    visible: [
+      'Отправить в Telegram',
+      'Отправить в MAX',
+      'Отправить в WhatsApp',
+      'Скопировать заказ',
+    ],
+    primary: 'Отправить в Telegram',
+  },
+  {
+    name: 'MAX + WhatsApp',
+    config: { telegramUsername: '' },
+    visible: ['Отправить в MAX', 'Отправить в WhatsApp', 'Скопировать заказ'],
+    primary: 'Отправить в MAX',
+  },
+  {
+    name: 'только MAX',
+    config: { telegramUsername: '', whatsapp: '' },
+    visible: ['Отправить в MAX', 'Скопировать заказ'],
+    primary: 'Отправить в MAX',
+  },
+  {
+    name: 'Telegram + MAX',
+    config: { whatsapp: '' },
+    visible: ['Отправить в Telegram', 'Отправить в MAX', 'Скопировать заказ'],
+    primary: 'Отправить в Telegram',
+  },
+];
+
+async function visibleActionButtons(dialog) {
+  return dialog.locator('.order-form__actions button:visible').evaluateAll((buttons) =>
+    buttons.map((button) => ({
+      label: button.textContent.trim(),
+      type: button.getAttribute('type'),
+      primary: button.classList.contains('btn--primary'),
+    })),
+  );
+}
+
+test.describe('Каналы Заказа и главная кнопка', () => {
+  for (const matrixCase of CHANNEL_MATRIX) {
+    test(`матрица конфигурации «${matrixCase.name}»: видимые кнопки, порядок и главная кнопка`, async ({
+      page,
+      context,
+    }) => {
+      if (Object.keys(matrixCase.config).length) {
+        await overrideConfig(context, matrixCase.config);
+      }
+      const issues = await openHome(page);
+      const dialog = await openCartWithExampleOrder(page);
+      const buttons = await visibleActionButtons(dialog);
+
+      expect(buttons.map((button) => button.label)).toEqual(matrixCase.visible);
+      const primaryButtons = buttons.filter((button) => button.primary);
+      expect(primaryButtons).toHaveLength(1);
+      expect(primaryButtons[0].label).toBe(matrixCase.primary);
+      expect(primaryButtons[0].type).toBe('submit');
+      for (const button of buttons) {
+        if (button.label === matrixCase.primary) continue;
+        expect(button.primary, `«${button.label}» должна быть вторичной`).toBe(false);
+        expect(button.type, `«${button.label}» не должна отправлять форму`).toBe('button');
+      }
+
+      await expect(dialog.locator('[data-order-status]')).toHaveAttribute('aria-live', 'polite');
+      expect(issues.consoleErrors).toEqual([]);
+      expect(issues.failedRequests).toEqual([]);
+    });
+  }
+
+  test('Enter в поле формы отправляет Заказ в Telegram, когда Telegram настроен', async ({
+    page,
+    context,
+  }) => {
+    await stubTelegram(context);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog);
+
+    const popupPromise = page.waitForEvent('popup');
+    await orderField(dialog, 'Телефон').press('Enter');
+    const popup = await popupPromise;
+    await popup.waitForLoadState('domcontentloaded');
+    expect(popup.url()).toBe(expectedTelegramUrl(expectedOrderText()));
+    await popup.close();
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('без Telegram главная кнопка и Enter отправляют Заказ в MAX', async ({ page, context }) => {
+    await overrideConfig(context, { telegramUsername: '' });
+    await stubMax(context);
+    const popups = countPopups(context);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+
+    const primary = dialog.locator('.order-form__actions button[type="submit"]');
+    await expect(primary).toHaveText('Отправить в MAX');
+    await expect(dialog.getByRole('button', { name: 'Отправить в Telegram' })).toHaveCount(0);
+    await fillOrderForm(dialog);
+    expect(popups.count, 'до явного нажатия вкладки не открываются').toBe(0);
+
+    const expected = expectedOrderText();
+    const enterPopupPromise = page.waitForEvent('popup');
+    await orderField(dialog, 'Имя').press('Enter');
+    const enterPopup = await enterPopupPromise;
+    await enterPopup.waitForLoadState('domcontentloaded');
+    expect(enterPopup.url()).toBe(expectedMaxShareUrl(expected));
+    await enterPopup.close();
+
+    const clickPopupPromise = page.waitForEvent('popup');
+    await primary.click();
+    const clickPopup = await clickPopupPromise;
+    await clickPopup.waitForLoadState('domcontentloaded');
+    expect(clickPopup.url()).toBe(expectedMaxShareUrl(expected));
+    await clickPopup.close();
+
+    expect(popups.count).toBe(2);
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('MAX с пустым maxProfileUrl открывает официальный шеринг с эталонным Текстом заказа при доставке и комментарии', async ({
+    page,
+    context,
+  }) => {
+    await stubMax(context);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в MAX' }),
+    );
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    expect(popup.url()).toBe(expectedMaxShareUrl(expected));
+    const url = new URL(popup.url());
+    expect(url.origin).toBe('https://max.ru');
+    expect(url.pathname).toBe('/:share');
+    expect(url.searchParams.get('text')).toBe(expected);
+    await popup.close();
+
+    await expect(dialog.locator('[data-order-status]')).toHaveText('');
+    await expect(dialog.locator('[data-manual-copy]')).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+    await expect(orderField(dialog, 'Телефон')).toHaveValue('+7 900 123-45-67');
+    await expect(orderField(dialog, 'Адрес')).toHaveValue('Адыгейск, ул. Примерная, 1');
+    await expect(orderField(dialog, 'Комментарий')).toHaveValue('без лука');
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('MAX-шеринг при самовывозе с добавками передаёт эталонный Текст заказа', async ({
+    page,
+    context,
+  }) => {
+    await stubMax(context);
+    const issues = await openHome(page);
+    await hitAddButton(page, GYRO.name).click();
+    await headerCart(page).click();
+    const dialog = cartDialog(page);
+    const gyroLine = dialog.locator('.cart-line').filter({ hasText: GYRO.name });
+    await gyroLine.locator('[data-cart-addons-toggle]').click();
+    await gyroLine
+      .getByRole('checkbox', { name: new RegExp(escapeRegExp(CUCUMBERS.name)) })
+      .click();
+    await orderField(dialog, 'Имя').fill('Иван');
+    await orderField(dialog, 'Телефон').fill('9001234567');
+
+    const expectedLine = `1. ${GYRO.name} (добавки: ${CUCUMBERS.name}) × 1 — ${formatPrice(
+      GYRO_WITH_CUCUMBERS_TOTAL,
+    )}`;
+    const expected = [
+      `Заказ с сайта «${CONFIG.name}»`,
+      '',
+      'Состав:',
+      expectedLine,
+      '',
+      `Итого: ${formatPrice(GYRO_WITH_CUCUMBERS_TOTAL)}`,
+      '',
+      'Получение: самовывоз',
+      'Имя: Иван',
+      'Телефон: 9001234567',
+    ].join('\n');
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в MAX' }),
+    );
+    const text = new URL(popup.url()).searchParams.get('text');
+    expect(popup.url()).toBe(expectedMaxShareUrl(expected));
+    expect(text).toBe(expected);
+    expect(text).not.toContain('Адрес:');
+    expect(text).not.toContain('Комментарий:');
+    await popup.close();
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('MAX с заполненным maxProfileUrl открывает чат, копирует Текст заказа и показывает статус', async ({
+    page,
+    context,
+  }) => {
+    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await stubMax(context);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в MAX' }),
+    );
+    expect(popup.url()).toBe(MAX_PROFILE_URL);
+    await popup.close();
+
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    await expect.poll(() => readClipboard(page)).toBe(expected);
+    const status = dialog.locator('[data-order-status]');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await expect(status).toHaveText(MAX_OPENED_STATUS);
+    await expect(dialog.locator('[data-manual-copy]')).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+    await expect(orderField(dialog, 'Комментарий')).toHaveValue('без лука');
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('MAX с заполненным maxProfileUrl при отказе копирования всё равно открывает вкладку и показывает выделенный текст', async ({
+    page,
+    context,
+  }) => {
+    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await stubMax(context);
+    await page.addInitScript(() => {
+      if (navigator.clipboard) {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          configurable: true,
+          value: () => Promise.reject(new Error('Clipboard unavailable')),
+        });
+      }
+      Document.prototype.execCommand = () => false;
+    });
+    const issues = await openHome(page);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog, { delivery: true, comment: 'без лука' });
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в MAX' }),
+    );
+    expect(popup.url()).toBe(MAX_PROFILE_URL);
+    await popup.close();
+
+    const expected = expectedOrderText({ delivery: true, comment: 'без лука' });
+    const manual = dialog.locator('[data-manual-copy]');
+    await expect(manual).toBeVisible();
+    const manualText = manual.getByLabel('Текст заказа', { exact: true });
+    await expect(manualText).toHaveValue(expected);
+    const selection = await manualText.evaluate((element) => ({
+      start: element.selectionStart,
+      end: element.selectionEnd,
+      length: element.value.length,
+      focused: document.activeElement === element,
+    }));
+    expect(selection.start).toBe(0);
+    expect(selection.end).toBe(selection.length);
+    expect(selection.focused, 'поле ручного копирования должно быть в фокусе').toBe(true);
+
+    const status = dialog.locator('[data-order-status]');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await expect(status).toHaveText(/вручную/i);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.cart-line')).toHaveCount(3);
+    await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
+
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+
+  test('загрузка и подготовка формы не обращаются к мессенджерам; переход в MAX только по кнопке', async ({
+    page,
+    context,
+  }) => {
+    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await stubMax(context);
+    await stubTelegram(context);
+    await stubWhatsApp(context);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const popups = countPopups(context);
+    const issues = await openHome(page);
+    const messengerRequests = () =>
+      issues.requests.filter((url) => /(?:t\.me|wa\.me|max\.ru)/i.test(url));
+
+    expect(messengerRequests(), 'при загрузке нет запросов к мессенджерам').toEqual([]);
+    const dialog = await openCartWithExampleOrder(page);
+    await fillOrderForm(dialog);
+    await page.waitForLoadState('networkidle');
+    expect(messengerRequests(), 'до клика нет запросов к мессенджерам').toEqual([]);
+    expect(popups.count, 'до явного нажатия вкладки не открываются').toBe(0);
+
+    const popup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в MAX' }),
+    );
+    expect(popup.url()).toBe(MAX_PROFILE_URL);
+    await popup.close();
+    expect(messengerRequests(), 'переход выполняется только в новой вкладке').toEqual([]);
+    expect(issues.consoleErrors).toEqual([]);
+    expect(issues.failedRequests).toEqual([]);
+  });
+});
 
 test.describe('Оформление заказа и отправка в WhatsApp', () => {
   test('в непустой Корзине видны форма и состав с итогом; способ получения переключает адрес', async ({
@@ -641,45 +969,6 @@ test.describe('Telegram, копирование и запасные сценар
     expect(issues.failedRequests).toEqual([]);
   });
 
-  for (const channel of UNCONFIGURED_CHANNELS) {
-    test(`неподключённый ${channel.name}: вкладка не открывается, Текст заказа копируется и показывается сообщение`, async ({
-      page,
-      context,
-    }) => {
-      await overrideConfig(context, { [channel.configKey]: '' });
-      await stubTelegram(context);
-      await stubWhatsApp(context);
-      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-      const issues = await openHome(page);
-      const dialog = await openCartWithExampleOrder(page);
-      await fillOrderForm(dialog, channel.fill);
-      const popups = countPopups(context);
-
-      const status = dialog.locator('[data-order-status]');
-      await expect(status).toHaveAttribute('aria-live', 'polite');
-
-      const expected = expectedOrderText(channel.fill);
-      const initialRequests = issues.requests.length;
-      await dialog.getByRole('button', { name: channel.buttonName }).click();
-
-      await expect(status).toHaveText(
-        `${channel.name} ещё не подключён. Текст заказа скопирован — отправьте его в чат «${CONFIG.name}» в ${channel.name}`,
-      );
-      await expect.poll(() => readClipboard(page)).toBe(expected);
-      await page.waitForTimeout(100);
-      expect(popups.count, `вкладка ${channel.name} не должна открываться`).toBe(0);
-      expect(issues.requests.slice(initialRequests), 'копирование не должно порождать запросов').toEqual(
-        [],
-      );
-      await expect(dialog).toBeVisible();
-      await expect(dialog.locator('.cart-line')).toHaveCount(3);
-      await expect(orderField(dialog, 'Имя')).toHaveValue('Иван');
-
-      expect(issues.consoleErrors).toEqual([]);
-      expect(issues.failedRequests).toEqual([]);
-    });
-  }
-
   test('username Telegram подставляется из конфигурации на лету; при самовывозе текст без адреса и комментария', async ({
     page,
     context,
@@ -706,12 +995,14 @@ test.describe('Telegram, копирование и запасные сценар
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('все три кнопки при ошибках формы не открывают вкладки и не копируют текст', async ({
+  test('все кнопки отправки при ошибках формы не открывают вкладки и не меняют буфер обмена', async ({
     page,
     context,
   }) => {
+    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubTelegram(context);
     await stubWhatsApp(context);
+    await stubMax(context);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
@@ -723,7 +1014,12 @@ test.describe('Telegram, копирование и запасные сценар
 
     const popups = countPopups(context);
 
-    for (const buttonName of ['Отправить в Telegram', 'Отправить в WhatsApp', 'Скопировать заказ']) {
+    for (const buttonName of [
+      'Отправить в Telegram',
+      'Отправить в MAX',
+      'Отправить в WhatsApp',
+      'Скопировать заказ',
+    ]) {
       await dialog.getByRole('button', { name: buttonName }).click();
       await expect(fieldError(dialog, 'name'), `ошибка имени после «${buttonName}»`).toHaveText(/имя/i);
       await expect(fieldError(dialog, 'phone'), `ошибка телефона после «${buttonName}»`).toHaveText(
