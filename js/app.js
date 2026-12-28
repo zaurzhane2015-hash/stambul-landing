@@ -381,7 +381,28 @@
     placeNav();
   }
 
+  function initFonts() {
+    const root = document.documentElement;
+    if (!root.classList.contains('fonts-loading')) return;
+
+    const reveal = () => root.classList.remove('fonts-loading');
+    if (!document.fonts || typeof document.fonts.load !== 'function') {
+      reveal();
+      return;
+    }
+
+    const sample = 'Стамбул Aa 0 ₽';
+    Promise.all([
+      document.fonts.load('700 16px Oswald', sample),
+      document.fonts.load('600 16px Caveat', sample),
+      document.fonts.load('400 16px Manrope', sample),
+    ])
+      .then(() => document.fonts.ready)
+      .then(reveal, reveal);
+  }
+
   applyConfig();
   initMenu();
   initNav();
+  initFonts();
 })();
