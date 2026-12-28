@@ -1124,7 +1124,9 @@ test.describe('Telegram, копирование и запасные сценар
     await popup.close();
     expect(issues.consoleErrors).toEqual([]);
   });
+});
 
+test.describe('Строка согласия в форме Заказа', () => {
   test('строка согласия видна под кнопками формы, открывает политику в новой вкладке без потери Корзины и без чекбокса', async ({
     page,
   }) => {
@@ -1138,7 +1140,7 @@ test.describe('Telegram, копирование и запасные сценар
       'Отправляя заказ, вы соглашаетесь с политикой обработки персональных данных.',
     );
 
-    const orderCheck = await form.evaluate((element) => {
+    const childOrder = await form.evaluate((element) => {
       const children = Array.from(element.children);
       const actionsIndex = children.findIndex((child) =>
         child.classList.contains('order-form__actions'),
@@ -1150,10 +1152,10 @@ test.describe('Telegram, копирование и запасные сценар
       const manualIndex = children.findIndex((child) => child.hasAttribute('data-manual-copy'));
       return { actionsIndex, consentIndex, statusIndex, manualIndex };
     });
-    expect(orderCheck.actionsIndex).toBeGreaterThanOrEqual(0);
-    expect(orderCheck.consentIndex).toBe(orderCheck.actionsIndex + 1);
-    expect(orderCheck.consentIndex).toBeLessThan(orderCheck.statusIndex);
-    expect(orderCheck.consentIndex).toBeLessThan(orderCheck.manualIndex);
+    expect(childOrder.actionsIndex).toBeGreaterThanOrEqual(0);
+    expect(childOrder.consentIndex).toBe(childOrder.actionsIndex + 1);
+    expect(childOrder.consentIndex).toBeLessThan(childOrder.statusIndex);
+    expect(childOrder.consentIndex).toBeLessThan(childOrder.manualIndex);
 
     await expect(form.locator('input[type="checkbox"]')).toHaveCount(0);
 
@@ -1169,9 +1171,7 @@ test.describe('Telegram, копирование и запасные сценар
     await expect(link).toBeFocused();
     await expectVisibleFocus(link, 'ссылка в строке согласия');
 
-    await orderField(dialog, 'Имя').fill('Иван');
-    await orderField(dialog, 'Телефон').fill('+7 900 123-45-67');
-    await orderField(dialog, 'Комментарий').fill('Без лука');
+    await fillOrderForm(dialog, { comment: 'Без лука' });
 
     const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
     await popup.waitForLoadState('load');

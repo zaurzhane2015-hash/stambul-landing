@@ -1989,7 +1989,8 @@ body > footer:focus {
   min-height: 48px;
 }
 
-.order-form__consent {
+.order-form__consent,
+.order-form__manual-hint {
   margin: 0;
   color: var(--muted);
   font-size: 0.82rem;
@@ -2028,13 +2029,6 @@ body > footer:focus {
 
 .order-form__manual-text {
   min-height: 160px;
-}
-
-.order-form__manual-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.45;
 }
 
 .order-preview {
