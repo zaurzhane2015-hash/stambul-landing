@@ -133,9 +133,9 @@ window.STAMBUL_MENU = {
       variants: [{ id: 'standard', label: '', price: 300 }],
     },
     {
-      id: 'sandwich-beef',
+      id: 'sandwich-nuggets',
       category: 'snacks',
-      name: 'Сендвич с говядиной',
+      name: 'Сендвич с наггетсами',
       variants: [{ id: 'standard', label: '', price: 300 }],
     },
     {
@@ -151,9 +151,9 @@ window.STAMBUL_MENU = {
       variants: [{ id: 'standard', label: '', price: 200 }],
     },
     {
-      id: 'freeburger',
+      id: 'hotdog-french',
       category: 'snacks',
-      name: 'Фрибургер',
+      name: 'Хот-дог по-французски',
       variants: [{ id: 'standard', label: '', price: 200 }],
     },
     {
