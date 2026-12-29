@@ -67,6 +67,16 @@ async function routeDataFile(target, overrides = {}) {
   );
 }
 
+async function routeDataScript(target, script) {
+  await target.route('**/js/data.js', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/javascript; charset=utf-8',
+      body: script,
+    }),
+  );
+}
+
 function loadStoreData() {
   const browser = loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']);
   const result = browser.STAMBUL_DATA_RESULT;
@@ -391,8 +401,10 @@ module.exports = {
   loadBrowserScripts,
   loadBrowserGlobal,
   loadStoreData,
+  readDataSource,
   dataScriptWithContacts,
   routeDataFile,
+  routeDataScript,
   escapeRegExp,
   headerCart,
   cartDialog,

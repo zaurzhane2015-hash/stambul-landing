@@ -2488,6 +2488,108 @@ body > footer:focus {
   }
 }
 
+/* Экран ошибки Файла данных */
+
+body.has-data-error .site-nav,
+body.has-data-error .site-header__end,
+body.has-data-error .nav-toggle,
+body.has-data-error [data-cart-open],
+body.has-data-error [data-cart-root],
+body.has-data-error .toast,
+body.has-data-error .site-footer {
+  display: none !important;
+}
+
+.data-error {
+  padding: clamp(36px, 7vw, 88px) 0 clamp(48px, 8vw, 96px);
+}
+
+.data-error__inner {
+  max-width: 820px;
+}
+
+.data-error__kicker {
+  margin: 0 0 10px;
+  color: var(--yellow);
+  font-size: clamp(1.4rem, 3vw, 1.9rem);
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.data-error__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 5vw, 3.4rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  overflow-wrap: break-word;
+}
+
+.data-error__lead {
+  margin: 18px 0 0;
+  color: var(--text);
+  font-size: clamp(1rem, 2vw, 1.12rem);
+  overflow-wrap: break-word;
+}
+
+.data-error__list {
+  display: grid;
+  gap: 14px;
+  margin: clamp(22px, 4vw, 32px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.data-error__item {
+  padding: clamp(16px, 3vw, 22px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-yellow);
+  border-left: 4px solid var(--yellow);
+  border-radius: 14px;
+}
+
+.data-error__message {
+  margin: 0;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.data-error__line {
+  color: var(--yellow);
+}
+
+.data-error__hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.data-error__advice {
+  margin: clamp(22px, 4vw, 32px) 0 0;
+  padding: clamp(16px, 3vw, 22px);
+  background: rgba(var(--yellow-rgb), 0.08);
+  border: 1px solid var(--line-yellow);
+  border-radius: 14px;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.data-error__code {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--yellow-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

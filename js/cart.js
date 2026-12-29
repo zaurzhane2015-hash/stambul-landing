@@ -12,6 +12,18 @@
  * localStorage не попадают.
  */
 (function () {
+  const dataResult = window.STAMBUL_DATA_RESULT;
+  const dataErrors =
+    dataResult && Array.isArray(dataResult.errors) ? dataResult.errors : [];
+  if (
+    !dataResult ||
+    !dataResult.data ||
+    dataErrors.length > 0 ||
+    !window.STAMBUL_CATALOG
+  ) {
+    return;
+  }
+
   const STORAGE_KEY = 'stambul-cart';
   const catalog = window.STAMBUL_CATALOG;
   const { formatPrice, resolve, supportsAddons } = catalog;

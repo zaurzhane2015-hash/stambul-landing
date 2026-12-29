@@ -2,9 +2,124 @@
 
 (function () {
   const dataResult = window.STAMBUL_DATA_RESULT;
-  const config =
-    (dataResult && dataResult.data && dataResult.data.config) || window.STAMBUL_CONFIG || {};
-  const catalog = window.STAMBUL_CATALOG;
+  const dataErrors =
+    dataResult && Array.isArray(dataResult.errors) ? dataResult.errors : [];
+  const hasUsableData = Boolean(
+    dataResult && dataResult.data && dataErrors.length === 0,
+  );
+  const config = hasUsableData ? dataResult.data.config || {} : {};
+  const catalog = hasUsableData
+    ? dataResult.data.catalog || window.STAMBUL_CATALOG || null
+    : null;
+
+  const FALLBACK_DATA_ERRORS = [
+    {
+      line: 1,
+      message: 'Не удалось прочитать Файл данных',
+      hint: 'Убедитесь, что файл js/data.js не повреждён и сохранён в UTF-8. Если не получается исправить самостоятельно, обратитесь к разработчику.',
+    },
+  ];
+
+  function normalizeDisplayError(error) {
+    const line = error && Number.isInteger(error.line) && error.line > 0 ? error.line : 1;
+    const message =
+      error && typeof error.message === 'string' && error.message.trim()
+        ? error.message.trim()
+        : 'Ошибка в Файле данных';
+    const hint =
+      error && typeof error.hint === 'string' && error.hint.trim()
+        ? error.hint.trim()
+        : 'Проверьте строку с ошибкой в файле js/data.js и обновите страницу. Если сомневаетесь, обратитесь к разработчику.';
+    return { line, message, hint };
+  }
+
+  function appendCode(parent, text) {
+    const code = document.createElement('code');
+    code.className = 'data-error__code';
+    code.textContent = text;
+    parent.append(code);
+  }
+
+  function renderDataError(errors) {
+    document.body.classList.add('has-data-error');
+    const main = document.getElementById('main');
+    if (!main) return;
+    main.classList.remove('privacy-page');
+
+    const list = Array.isArray(errors) && errors.length ? errors : FALLBACK_DATA_ERRORS;
+
+    const section = document.createElement('section');
+    section.className = 'data-error';
+    section.dataset.dataError = '';
+    section.setAttribute('aria-labelledby', 'data-error-title');
+    section.tabIndex = -1;
+
+    const inner = document.createElement('div');
+    inner.className = 'container data-error__inner';
+
+    const kicker = document.createElement('p');
+    kicker.className = 'section-script data-error__kicker';
+    kicker.textContent = 'Файл данных';
+
+    const title = document.createElement('h1');
+    title.className = 'data-error__title';
+    title.id = 'data-error-title';
+    title.textContent = 'В файле данных есть ошибки';
+
+    const lead = document.createElement('p');
+    lead.className = 'data-error__lead';
+    lead.append(
+      document.createTextNode('Страница не может показать меню и контакты, пока в файле '),
+    );
+    appendCode(lead, 'js/data.js');
+    lead.append(
+      document.createTextNode(
+        ' есть ошибки. Исправьте их в текстовом редакторе и обновите страницу.',
+      ),
+    );
+
+    const listElement = document.createElement('ol');
+    listElement.className = 'data-error__list';
+    listElement.dataset.dataErrorList = '';
+
+    list.forEach((rawError) => {
+      const error = normalizeDisplayError(rawError);
+
+      const item = document.createElement('li');
+      item.className = 'data-error__item';
+      item.dataset.errorLine = String(error.line);
+
+      const message = document.createElement('p');
+      message.className = 'data-error__message';
+      const lineLabel = document.createElement('strong');
+      lineLabel.className = 'data-error__line';
+      lineLabel.textContent = `Строка ${error.line}:`;
+      message.append(lineLabel, document.createTextNode(` ${error.message}`));
+
+      const hint = document.createElement('p');
+      hint.className = 'data-error__hint';
+      hint.textContent = `Как исправить: ${error.hint}`;
+
+      item.append(message, hint);
+      listElement.append(item);
+    });
+
+    const advice = document.createElement('p');
+    advice.className = 'data-error__advice';
+    advice.append(
+      document.createTextNode(
+        'Если не уверены, как исправить ошибку, обратитесь к разработчику — пришлите файл ',
+      ),
+    );
+    appendCode(advice, 'js/data.js');
+    advice.append(
+      document.createTextNode(', он проверит правки и поможет опубликовать изменения.'),
+    );
+
+    inner.append(kicker, title, lead, listElement, advice);
+    section.append(inner);
+    main.replaceChildren(section);
+  }
 
   function normalizePhone(value) {
     const text = String(value || '').trim();
@@ -401,6 +516,12 @@
     ])
       .then(() => document.fonts.ready)
       .then(reveal, reveal);
+  }
+
+  if (!hasUsableData) {
+    renderDataError(dataErrors);
+    initFonts();
+    return;
   }
 
   applyConfig();

@@ -654,6 +654,200 @@ test.describe('Ошибки разбора и результат', () => {
   });
 });
 
+test.describe('Полнота ошибок разбора', () => {
+  test('покрывает отсутствие обязательных разделов, переименование Добавок и неизвестные строки и ключи', () => {
+    const parse = createParser({ requireContacts: true });
+
+    const empty = parse('');
+    expect(empty.data).toBeNull();
+    expect(empty.errors.map((error) => error.line)).toEqual([1, 1]);
+    expect(empty.errors.some((error) => /МЕНЮ/.test(error.message))).toBe(true);
+    expect(empty.errors.some((error) => /КОНТАКТЫ/.test(error.message))).toBe(true);
+    for (const error of empty.errors) {
+      expect(error.message).toEqual(expect.any(String));
+      expect(error.message.trim().length).toBeGreaterThan(0);
+      expect(error.hint).toEqual(expect.any(String));
+      expect(error.hint.trim().length).toBeGreaterThan(0);
+    }
+
+    const renamedAddons = parse('=== МЕНЮ ===\n# Дополнения\nОгурцы: 30');
+    expect(renamedAddons.data).toBeNull();
+    const addonsError = renamedAddons.errors.find((error) => /Добавки/.test(error.message));
+    expect(addonsError).toMatchObject({ line: 1 });
+    expect(addonsError.hint).toMatch(/нельзя переименовывать/i);
+
+    const unknownSection = parse(
+      '=== МЕНЮ ===\n# Добавки\nОгурцы: 30\n=== ФОТО ===\nФото: nope.jpg',
+    );
+    expect(unknownSection.errors.find((error) => error.line === 4)).toMatchObject({
+      message: expect.stringMatching(/Неизвестный раздел «ФОТО»/),
+    });
+    expect(unknownSection.errors.find((error) => error.line === 5)).toMatchObject({
+      message: expect.stringMatching(/вне раздела/),
+    });
+
+    const lineOutsideSection = parse('Просто строка\n=== МЕНЮ ===\n# Добавки\nОгурцы: 30');
+    expect(lineOutsideSection.errors.find((error) => error.line === 1)).toMatchObject({
+      message: expect.stringMatching(/вне раздела/),
+    });
+
+    const parseMenu = createParser();
+    const unknownField = parseMenu(minimalMenu(['# Блюда', 'Гиро: 350', '  Цена: 400']));
+    expect(unknownField.data).toBeNull();
+    expect(unknownField.errors).toHaveLength(1);
+    expect(unknownField.errors[0]).toMatchObject({ line: 4 });
+    expect(unknownField.errors[0].message).toMatch(/Неизвестное поле «Цена»/);
+    expect(unknownField.errors[0].hint).toMatch(/Описание/);
+    expect(unknownField.errors[0].hint).toMatch(/Фото/);
+    expect(unknownField.errors[0].hint).toMatch(/Хит/);
+  });
+
+  test('покрывает дубли без учёта регистра, коллизии категорий и вариантов и допустимые Хит: нет', () => {
+    const parse = createParser();
+
+    const duplicateCase = parse(minimalMenu(['# Блюда', 'Гиро: 350', 'гиро: 400']));
+    expect(duplicateCase.data).toBeNull();
+    expect(duplicateCase.errors).toHaveLength(1);
+    expect(duplicateCase.errors[0]).toMatchObject({ line: 4 });
+    expect(duplicateCase.errors[0].message).toMatch(/уже указана/);
+
+    const categoryCollision = parse(
+      [
+        '=== МЕНЮ ===',
+        '# Салаты А',
+        'Салат: 100',
+        '# Салаты A',
+        '# Добавки',
+        'Огурцы: 30',
+      ].join('\n'),
+    );
+    expect(categoryCollision.data).toBeNull();
+    expect(categoryCollision.errors).toHaveLength(1);
+    expect(categoryCollision.errors[0]).toMatchObject({ line: 4 });
+    expect(categoryCollision.errors[0].message).toMatch(
+      /Идентификатор категории «salaty-a» уже занят/,
+    );
+
+    const variantCollision = parse(
+      minimalMenu([
+        '# Шаурма',
+        'Шаурма классическая',
+        '  Большая: 300',
+        '  Large: 350',
+      ]),
+    );
+    expect(variantCollision.data).toBeNull();
+    expect(variantCollision.errors).toHaveLength(1);
+    expect(variantCollision.errors[0]).toMatchObject({ line: 5 });
+    expect(variantCollision.errors[0].message).toMatch(/Вариант «Large» уже указан/);
+
+    const notHit = parse(minimalMenu(['# Блюда', 'Гиро: 350', '  Хит: нет']));
+    expect(notHit.errors).toEqual([]);
+    expect(notHit.data.menu.hits).toEqual([]);
+
+    const hitPhotoAfterFlag = parse(
+      minimalMenu(['# Блюда', 'Гиро: 350', '  Хит: да', '  Фото: hit-gyro.jpg']),
+    );
+    expect(hitPhotoAfterFlag.errors).toEqual([]);
+    expect(hitPhotoAfterFlag.data.menu.hits).toEqual(['gyro']);
+  });
+
+  test('разбор никогда не выбрасывает исключение и всегда возвращает структурированные ошибки', () => {
+    const parse = createParser();
+
+    for (const input of [undefined, null, 42, {}, [], '', '"window.STAMBUL_DATA"']) {
+      let result;
+      expect(() => {
+        result = parse(input);
+      }, `вход: ${String(input)}`).not.toThrow();
+      expect(result.data).toBeNull();
+      expect(Array.isArray(result.errors)).toBe(true);
+      expect(result.errors.length).toBeGreaterThan(0);
+      for (const error of result.errors) {
+        expect(Number.isInteger(error.line)).toBe(true);
+        expect(error.line).toBeGreaterThanOrEqual(1);
+        expect(typeof error.message).toBe('string');
+        expect(error.message.trim().length).toBeGreaterThan(0);
+        expect(typeof error.hint).toBe('string');
+        expect(error.hint.trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
+    browser.STAMBUL_CATALOG_MODULE = {
+      create() {
+        throw new Error('сбой построения каталога');
+      },
+    };
+    let failed;
+    expect(() => {
+      failed = browser.STAMBUL_DATA_PARSER.parse(
+        minimalMenu(['# Блюда', 'Гиро: 350']),
+        { requireContacts: false },
+      );
+    }).not.toThrow();
+    expect(failed.data).toBeNull();
+    expect(failed.errors.length).toBeGreaterThan(0);
+    expect(failed.errors[0].line).toBeGreaterThanOrEqual(1);
+    expect(failed.errors[0].message).toMatch(/Не удалось разобрать/);
+    expect(failed.errors[0].hint).toMatch(/разработчик/i);
+  });
+
+  test('без загруженного Файла данных сохраняет структурированную ошибку и пустой Каталог', () => {
+    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
+    const result = browser.STAMBUL_DATA_RESULT;
+
+    expect(result).toBeTruthy();
+    expect(result.data).toBeNull();
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toMatchObject({ line: 1 });
+    expect(result.errors[0].message).toMatch(/Не удалось прочитать Файл данных/);
+    expect(result.errors[0].hint).toMatch(/UTF-8/);
+    expect(browser.STAMBUL_CONFIG).toBeNull();
+    expect(browser.STAMBUL_CATALOG).toBeTruthy();
+    expect(browser.STAMBUL_CATALOG.categories()).toEqual([]);
+    expect(browser.STAMBUL_CATALOG.hits()).toEqual([]);
+  });
+
+  test('сообщает точные номера строк нескольких ошибок с BOM, CRLF и служебной обёрткой', () => {
+    const parse = createParser({ requireContacts: true });
+    const lines = [
+      '=== КОНТАКТЫ ===',
+      'Название: Стамбул',
+      'Телефон:',
+      'WhatsApp:',
+      'Telegram:',
+      'MAX:',
+      'Адрес: Республика Адыгея, Адыгейск, проспект Ленина',
+      'Часы: пн–пт 10:00–22:00, сб–вс выходной',
+      '',
+      '=== МЕНЮ ===',
+      '# Блюда',
+      'Гиро: 350',
+      '  Цена: 400',
+      '# Добавки',
+      'Огурцы: 30',
+    ];
+    const rawSource = `\uFEFFwindow.STAMBUL_DATA = \`=== НАЧАЛО ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===\r\n${lines.join('\r\n')}\r\n=== КОНЕЦ ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===\`;\r\n`;
+    const rawLines = rawSource.split('\r\n');
+    const phoneLine = rawLines.findIndex((line) => line.startsWith('Телефон:')) + 1;
+    const unknownFieldLine = rawLines.findIndex((line) => line.includes('Цена: 400')) + 1;
+
+    const result = parse(rawSource);
+    expect(result.data).toBeNull();
+    expect(result.errors.map((error) => error.line).sort((a, b) => a - b)).toEqual([
+      phoneLine,
+      unknownFieldLine,
+    ]);
+    expect(result.errors.find((error) => error.line === phoneLine).message).toMatch(
+      /Не заполнено обязательное поле «Телефон»/,
+    );
+    expect(
+      result.errors.find((error) => error.line === unknownFieldLine).message,
+    ).toMatch(/Неизвестное поле «Цена»/);
+  });
+});
+
 test.describe('Данные меню по умолчанию', () => {
   test('совпадают с прежними названиями, ценами, вариантами, описаниями и фото', () => {
     const browser = loadDataScripts();
