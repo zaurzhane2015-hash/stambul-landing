@@ -288,6 +288,7 @@
         description: '',
         isHit: false,
         hitLine: null,
+        hidden: false,
         image: null,
         photoSpecified: false,
         photoError: false,
@@ -361,7 +362,7 @@
         addError(
           line,
           `Поле «${fieldName}» указано вне позиции`,
-          'Сначала напишите название позиции, а затем укажите её описание, фото или отметку хита.',
+          'Сначала напишите название позиции, а затем укажите её описание, фото, отметку хита или скрытие.',
         );
         return;
       }
@@ -419,6 +420,22 @@
             line,
             `Неверное значение поля «Хит»: «${String(value).trim()}»`,
             'Напишите «Хит: да», чтобы показать позицию в Хитах меню, или «Хит: нет».',
+          );
+        }
+        return;
+      }
+
+      if (fieldName === 'скрыто') {
+        const normalized = normalizeSpaces(value).toLowerCase();
+        if (normalized === 'да') {
+          item.hidden = true;
+        } else if (normalized === 'нет') {
+          item.hidden = false;
+        } else {
+          addError(
+            line,
+            `Неверное значение поля «Скрыто»: «${String(value).trim()}»`,
+            'Напишите «Скрыто: да», чтобы временно скрыть позицию, или «Скрыто: нет», чтобы вернуть её в меню.',
           );
         }
       }
@@ -526,7 +543,12 @@
       const key = normalizeSpaces(rawKey);
       const fieldName = key.toLowerCase();
 
-      if (fieldName === 'описание' || fieldName === 'фото' || fieldName === 'хит') {
+      if (
+        fieldName === 'описание' ||
+        fieldName === 'фото' ||
+        fieldName === 'хит' ||
+        fieldName === 'скрыто'
+      ) {
         applyItemField(fieldName, rawValue, line);
         return;
       }
@@ -553,7 +575,7 @@
           addError(
             line,
             `Неизвестное поле «${key || 'без названия'}» у позиции «${currentItem.name}»`,
-            'У позиции с одной ценой можно указать только «Описание:», «Фото:» и «Хит:». Для вариантов напишите название позиции без цены и вложенные строки «Подпись: цена».',
+            'У позиции с одной ценой можно указать только «Описание:», «Фото:», «Хит:» и «Скрыто:». Для вариантов напишите название позиции без цены и вложенные строки «Подпись: цена».',
           );
           return;
         }
@@ -763,10 +785,13 @@
       return { data: null, errors };
     }
 
+    const visibleItemBuilders = itemBuilders.filter((builder) => !builder.hidden);
     const menu = {
       categories,
-      hits: itemBuilders.filter((builder) => builder.isHit).map((builder) => builder.id),
-      items: itemBuilders.map((builder) => {
+      hits: visibleItemBuilders
+        .filter((builder) => builder.isHit)
+        .map((builder) => builder.id),
+      items: visibleItemBuilders.map((builder) => {
         const item = {
           id: builder.id,
           category: builder.categoryId,

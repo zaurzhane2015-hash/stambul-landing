@@ -1133,13 +1133,29 @@ body > footer:focus {
   border-bottom: 0;
 }
 
-.menu-item__name {
+.menu-item__info {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.menu-item__name {
   min-width: 0;
   color: var(--text);
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.45;
+}
+
+.menu-item__description {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .menu-item__actions {
@@ -1457,6 +1473,10 @@ body > footer:focus {
     flex-direction: column;
     align-items: flex-start;
     gap: 3px;
+  }
+
+  .menu-item__info {
+    width: 100%;
   }
 
   .menu-item__actions {
