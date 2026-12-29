@@ -3,7 +3,12 @@
 const { test, expect } = require('@playwright/test');
 const { loadBrowserScripts } = require('./helpers');
 
-const browser = loadBrowserScripts(['js/menu.js', 'js/cart-state.js']);
+const browser = loadBrowserScripts([
+  'js/data.js',
+  'js/catalog.js',
+  'js/data-parser.js',
+  'js/cart-state.js',
+]);
 const catalog = browser.STAMBUL_CATALOG;
 const cartStateModule = browser.STAMBUL_CART_STATE;
 
