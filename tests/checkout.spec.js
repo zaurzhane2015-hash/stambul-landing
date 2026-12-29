@@ -131,10 +131,6 @@ async function blockClipboard(page) {
   });
 }
 
-async function overrideContacts(context, overrides) {
-  await routeDataFile(context, overrides);
-}
-
 async function fillOrderForm(dialog, { delivery = false, comment = '' } = {}) {
   await orderField(dialog, 'Имя').fill('Иван');
   await orderField(dialog, 'Телефон').fill('+7 900 123-45-67');
@@ -249,7 +245,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
       context,
     }) => {
       if (Object.keys(matrixCase.config).length) {
-        await overrideContacts(context, matrixCase.config);
+        await routeDataFile(context, matrixCase.config);
       }
       const issues = await openHome(page);
       const dialog = await openCartWithExampleOrder(page);
@@ -293,7 +289,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
   });
 
   test('без Telegram главная кнопка и Enter отправляют Заказ в MAX', async ({ page, context }) => {
-    await overrideContacts(context, { telegramUsername: '', maxProfileUrl: '' });
+    await routeDataFile(context, { telegramUsername: '', maxProfileUrl: '' });
     await stubMax(context);
     const popups = countPopups(context);
     const issues = await openHome(page);
@@ -329,7 +325,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideContacts(context, { maxProfileUrl: '' });
+    await routeDataFile(context, { maxProfileUrl: '' });
     await stubMax(context);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
@@ -363,7 +359,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideContacts(context, { maxProfileUrl: '' });
+    await routeDataFile(context, { maxProfileUrl: '' });
     await stubMax(context);
     const issues = await openHome(page);
     await hitAddButton(page, GYRO.name).click();
@@ -412,7 +408,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await routeDataFile(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const issues = await openHome(page);
@@ -445,7 +441,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await routeDataFile(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
     await blockClipboard(page);
     const issues = await openHome(page);
@@ -489,7 +485,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await routeDataFile(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
     await stubTelegram(context);
     await stubWhatsApp(context);
@@ -971,7 +967,7 @@ test.describe('Telegram, копирование и запасные сценар
   }) => {
     const customUsername = 'stambul_demo';
     const customWhatsApp = '+7 (900) 000-00-00';
-    await overrideContacts(context, {
+    await routeDataFile(context, {
       telegramUsername: `@${customUsername}`,
       whatsapp: customWhatsApp,
     });
@@ -1009,7 +1005,7 @@ test.describe('Telegram, копирование и запасные сценар
     page,
     context,
   }) => {
-    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await routeDataFile(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubTelegram(context);
     await stubWhatsApp(context);
     await stubMax(context);

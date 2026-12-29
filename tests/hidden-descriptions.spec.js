@@ -8,9 +8,12 @@ const {
   menuRow,
   hitCard,
   auditContrast,
+  lineNumberContaining,
   loadBrowserScripts,
+  loadParser,
   readDataSource,
   routeDataScript,
+  withContacts,
 } = require('./helpers');
 
 function sourceLines(source) {
@@ -23,12 +26,6 @@ function insertAfterLine(source, predicate, newLine) {
   if (index === -1) throw new Error('В Файле данных не найдена строка для вставки');
   lines.splice(index + 1, 0, newLine);
   return lines.join('\n');
-}
-
-function lineNumberContaining(source, needle) {
-  const index = sourceLines(source).findIndex((line) => line.includes(needle));
-  if (index === -1) throw new Error(`В Файле данных нет строки с «${needle}»`);
-  return index + 1;
 }
 
 async function expandAllCategories(page) {
@@ -45,25 +42,26 @@ async function expandAllCategories(page) {
 
 test.describe('Описания в Файле данных (юнит)', () => {
   test('разбирает описание с двоеточиями и не сохраняет пустое или отсутствующее', () => {
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-    const result = browser.STAMBUL_DATA_PARSER.parse(
-      [
-        '=== МЕНЮ ===',
-        '# Блюда',
-        'Гиро: 350',
-        '  Описание: Гиро: мясо, соус: чесночный',
-        'Фахитос: 300',
-        '  Описание:',
-        'Данар: 300',
-        '  Описание:   ',
-        'Шаурма классическая',
-        '  Большая: 300',
-        '  Маленькая: 250',
-        '  Описание: Классическая: два размера',
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n'),
-      { requireContacts: false },
+    const { parse } = loadParser();
+    const result = parse(
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Гиро: 350',
+          '  Описание: Гиро: мясо, соус: чесночный',
+          'Фахитос: 300',
+          '  Описание:',
+          'Данар: 300',
+          '  Описание:   ',
+          'Шаурма классическая',
+          '  Большая: 300',
+          '  Маленькая: 250',
+          '  Описание: Классическая: два размера',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
     );
 
     expect(result.errors).toEqual([]);
@@ -175,31 +173,32 @@ test.describe('Описания в полном меню', () => {
 
 test.describe('Скрытие позиций в Файле данных', () => {
   test('Скрыто: да исключает позицию, хит и добавку из меню, Хитов, Добавок и Каталога', () => {
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-    const parse = (text) => browser.STAMBUL_DATA_PARSER.parse(text, { requireContacts: false });
+    const { parse } = loadParser();
     const result = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Шаурма',
-        'Шаурма классическая: 300',
-        '  Фото: hit-classic.webp',
-        '  Хит: да',
-        'Шаурма вегетарианская: 250',
-        '  Описание: Овощи и соус.',
-        '  Скрыто: да',
-        '# Блюда',
-        'Гиро: 350',
-        '  Фото: hit-gyro.jpg',
-        '  Хит: да',
-        '  Скрыто: да',
-        'Данар: 300',
-        '  Фото: hit-danar.jpg',
-        '  Хит: да',
-        '# Добавки',
-        'Огурцы: 30',
-        'Сыр: 40',
-        '  Скрыто: да',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Шаурма',
+          'Шаурма классическая: 300',
+          '  Фото: hit-classic.webp',
+          '  Хит: да',
+          'Шаурма вегетарианская: 250',
+          '  Описание: Овощи и соус.',
+          '  Скрыто: да',
+          '# Блюда',
+          'Гиро: 350',
+          '  Фото: hit-gyro.jpg',
+          '  Хит: да',
+          '  Скрыто: да',
+          'Данар: 300',
+          '  Фото: hit-danar.jpg',
+          '  Хит: да',
+          '# Добавки',
+          'Огурцы: 30',
+          'Сыр: 40',
+          '  Скрыто: да',
+        ].join('\n'),
+      ),
     );
 
     expect(result.errors).toEqual([]);
@@ -230,19 +229,20 @@ test.describe('Скрытие позиций в Файле данных', () => 
   });
 
   test('Скрыто: нет и удаление строки возвращают позицию, а удаление блока убирает её полностью', () => {
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-    const parse = (text) => browser.STAMBUL_DATA_PARSER.parse(text, { requireContacts: false });
+    const { parse } = loadParser();
     const block = (hiddenLine) =>
-      [
-        '=== МЕНЮ ===',
-        '# Блюда',
-        'Гиро: 350',
-        '  Фото: hit-gyro.jpg',
-        '  Хит: да',
-        ...(hiddenLine ? [hiddenLine] : []),
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n');
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Гиро: 350',
+          '  Фото: hit-gyro.jpg',
+          '  Хит: да',
+          ...(hiddenLine ? [hiddenLine] : []),
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      );
 
     const hidden = parse(block('  Скрыто: да'));
     expect(hidden.errors).toEqual([]);
@@ -267,7 +267,7 @@ test.describe('Скрытие позиций в Файле данных', () => 
     expect(withoutHiddenLine.data.menu.hits).toEqual(['gyro']);
 
     const deletedBlock = parse(
-      ['=== МЕНЮ ===', '# Блюда', '# Добавки', 'Огурцы: 30'].join('\n'),
+      withContacts(['=== МЕНЮ ===', '# Блюда', '# Добавки', 'Огурцы: 30'].join('\n')),
     );
     expect(deletedBlock.errors).toEqual([]);
     expect(deletedBlock.data.menu.items.map((item) => item.id)).toEqual([
@@ -277,19 +277,20 @@ test.describe('Скрытие позиций в Файле данных', () => 
   });
 
   test('неверное значение Скрыто даёт понятную ошибку с номером строки в общем списке ошибок', () => {
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-    const parse = (text) => browser.STAMBUL_DATA_PARSER.parse(text, { requireContacts: false });
+    const { parse } = loadParser();
     const result = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Блюда',
-        'Гиро: 350',
-        '  Скрыто: иногда',
-        'Данар: 300',
-        '  Скрыто:',
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Гиро: 350',
+          '  Скрыто: иногда',
+          'Данар: 300',
+          '  Скрыто:',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
     );
 
     expect(result.data).toBeNull();
@@ -409,13 +410,7 @@ test.describe('Скрытие позиций на витрине и в Корз�
     );
 
     let script = hiddenScript;
-    await page.route('**/js/data.js', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'text/javascript; charset=utf-8',
-        body: script,
-      }),
-    );
+    await routeDataScript(page, () => script);
 
     const issues = await openHome(page);
     await expect(hitCard(page, 'Шаурма классическая')).toHaveCount(0);
@@ -479,18 +474,19 @@ test.describe('Сохранённая Корзина со скрытыми по�
       'js/cart-state.js',
     ]);
     const parsed = browser.STAMBUL_DATA_PARSER.parse(
-      [
-        '=== МЕНЮ ===',
-        '# Блюда',
-        'Гиро: 350',
-        'Данар: 300',
-        '  Скрыто: да',
-        '# Добавки',
-        'Огурцы: 30',
-        'Сыр: 40',
-        '  Скрыто: да',
-      ].join('\n'),
-      { requireContacts: false },
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Гиро: 350',
+          'Данар: 300',
+          '  Скрыто: да',
+          '# Добавки',
+          'Огурцы: 30',
+          'Сыр: 40',
+          '  Скрыто: да',
+        ].join('\n'),
+      ),
     );
     expect(parsed.errors).toEqual([]);
     const catalog = parsed.data.catalog;

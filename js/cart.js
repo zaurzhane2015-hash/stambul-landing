@@ -13,14 +13,7 @@
  */
 (function () {
   const dataResult = window.STAMBUL_DATA_RESULT;
-  const dataErrors =
-    dataResult && Array.isArray(dataResult.errors) ? dataResult.errors : [];
-  if (
-    !dataResult ||
-    !dataResult.data ||
-    dataErrors.length > 0 ||
-    !window.STAMBUL_CATALOG
-  ) {
+  if (!dataResult || !dataResult.usable || !window.STAMBUL_CATALOG) {
     return;
   }
 
@@ -235,8 +228,7 @@
   }
 
   function getConfig() {
-    const result = window.STAMBUL_DATA_RESULT;
-    return (result && result.data && result.data.config) || window.STAMBUL_CONFIG || {};
+    return window.STAMBUL_CONFIG || {};
   }
 
   function getSiteName() {

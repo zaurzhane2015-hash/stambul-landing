@@ -20,20 +20,34 @@ function loadBrowserScripts(files) {
   return sandbox.window;
 }
 
-function loadBrowserGlobal(file, globalName) {
-  return loadBrowserScripts([file])[globalName];
+function loadParser() {
+  const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
+  return {
+    browser,
+    parse: (text) => browser.STAMBUL_DATA_PARSER.parse(text),
+  };
 }
 
 const DATA_FILE = path.join(__dirname, '..', 'js', 'data.js');
-const CONTACT_LABELS = Object.freeze({
-  name: 'Название',
-  phone: 'Телефон',
-  whatsapp: 'WhatsApp',
-  telegramUsername: 'Telegram',
-  maxProfileUrl: 'MAX',
-  address: 'Адрес',
-  hours: 'Часы',
-});
+const CONTACT_LABELS = loadBrowserScripts(['js/data-parser.js']).STAMBUL_DATA_PARSER.contactLabels;
+
+const CONTACTS_SECTION = [
+  '=== КОНТАКТЫ ===',
+  'Название: Стамбул',
+  'Телефон: +7 964 464-00-86',
+  'Адрес: Республика Адыгея, Адыгейск, проспект Ленина',
+  'Часы: пн–пт 10:00–22:00, сб–вс выходной',
+].join('\n');
+
+function withContacts(text) {
+  return `${text}\n\n${CONTACTS_SECTION}`;
+}
+
+function lineNumberContaining(source, needle) {
+  const index = source.split(/\r\n|\r|\n/).findIndex((line) => line.includes(needle));
+  if (index === -1) throw new Error(`В Файле данных нет строки с «${needle}»`);
+  return index + 1;
+}
 
 function readDataSource() {
   return fs.readFileSync(DATA_FILE, 'utf8');
@@ -72,18 +86,16 @@ async function routeDataScript(target, script) {
     route.fulfill({
       status: 200,
       contentType: 'text/javascript; charset=utf-8',
-      body: script,
+      body: typeof script === 'function' ? script() : script,
     }),
   );
 }
 
 function loadStoreData() {
   const browser = loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']);
-  const result = browser.STAMBUL_DATA_RESULT;
   return {
-    browser,
-    result,
-    config: result && result.data ? result.data.config : null,
+    result: browser.STAMBUL_DATA_RESULT,
+    config: browser.STAMBUL_CONFIG,
     menu: browser.STAMBUL_MENU,
     catalog: browser.STAMBUL_CATALOG,
   };
@@ -399,8 +411,10 @@ module.exports = {
   MIN_TOUCH_TARGET,
   formatPrice,
   loadBrowserScripts,
-  loadBrowserGlobal,
+  loadParser,
   loadStoreData,
+  lineNumberContaining,
+  withContacts,
   readDataSource,
   dataScriptWithContacts,
   routeDataFile,

@@ -3,31 +3,29 @@
 const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
-const { loadBrowserScripts } = require('./helpers');
+const {
+  lineNumberContaining,
+  loadParser,
+  loadStoreData,
+  withContacts,
+} = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function loadDataScripts() {
-  return loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']);
-}
-
-function createParser(defaultOptions = { requireContacts: false }) {
-  const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-  return (text, options) =>
-    browser.STAMBUL_DATA_PARSER.parse(text, { ...defaultOptions, ...(options || {}) });
+function createParser() {
+  return loadParser().parse;
 }
 
 function minimalMenu(lines) {
-  return ['=== МЕНЮ ===', ...lines, '# Добавки', 'Огурцы: 30'].join('\n');
+  return withContacts(['=== МЕНЮ ===', ...lines, '# Добавки', 'Огурцы: 30'].join('\n'));
 }
 
 test.describe('Файл данных меню и разбор', () => {
   test('файл данных загружает меню по умолчанию в прежние доменные данные и Каталог', () => {
-    const browser = loadDataScripts();
-    const menu = browser.STAMBUL_MENU;
-    const catalog = browser.STAMBUL_CATALOG;
+    const { result, config, menu, catalog } = loadStoreData();
 
-    expect(browser.STAMBUL_DATA_RESULT.errors).toEqual([]);
+    expect(result.errors).toEqual([]);
+    expect(result.usable).toBe(true);
     expect(menu.categories.map((category) => category.name)).toEqual([
       'Шаурма',
       'Блюда',
@@ -51,9 +49,9 @@ test.describe('Файл данных меню и разбор', () => {
       'addon-cheese',
       'addon-jalapeno',
     ]);
-    expect(browser.STAMBUL_DATA_RESULT.data.menu).toBe(menu);
-    expect(browser.STAMBUL_DATA_RESULT.data.catalog).toBe(catalog);
-    expect(browser.STAMBUL_DATA_RESULT.data.config).toEqual({
+    expect(result.data.menu).toBe(menu);
+    expect(result.data.catalog).toBe(catalog);
+    expect(result.data.config).toEqual({
       name: 'Стамбул',
       phone: '+7 964 464-00-86',
       whatsapp: '+79891433775',
@@ -63,7 +61,7 @@ test.describe('Файл данных меню и разбор', () => {
       address: 'Республика Адыгея, Адыгейск, проспект Ленина',
       hours: 'пн–пт 10:00–22:00, сб–вс выходной',
     });
-    expect(browser.STAMBUL_CONFIG).toEqual(browser.STAMBUL_DATA_RESULT.data.config);
+    expect(config).toEqual(result.data.config);
   });
 });
 
@@ -98,18 +96,20 @@ test.describe('Идентификаторы, порядок и новые раз
     ]);
     expect(known.data.catalog.addons().map((addon) => addon.id)).toEqual(['addon-cucumbers']);
 
-    const customText = [
-      '=== МЕНЮ ===',
-      '# Новые салаты',
-      'Салат «Цезарь»: 250',
-      'Новый суп',
-      '  Средняя порция: 200',
-      '  Большая порция: 300',
-      '# Добавки',
-      'Огурцы: 30',
-      'Сыр: 40',
-      'Новый топпинг: 25',
-    ].join('\n');
+    const customText = withContacts(
+      [
+        '=== МЕНЮ ===',
+        '# Новые салаты',
+        'Салат «Цезарь»: 250',
+        'Новый суп',
+        '  Средняя порция: 200',
+        '  Большая порция: 300',
+        '# Добавки',
+        'Огурцы: 30',
+        'Сыр: 40',
+        'Новый топпинг: 25',
+      ].join('\n'),
+    );
     const first = parse(customText);
     const second = parse(customText);
     expect(first.errors).toEqual([]);
@@ -152,29 +152,31 @@ test.describe('Идентификаторы, порядок и новые раз
   test('порядок категорий, позиций, Хитов и Добавок определяется порядком в файле', () => {
     const parse = createParser();
     const result = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Добавки',
-        'Халапеньо: 30',
-        'Сыр: 40',
-        '# Напитки и соусы',
-        'Чай: 50',
-        '# Блюда',
-        'Данар: 300',
-        '  Фото: hit-danar.jpg',
-        '  Хит: да',
-        'Гиро: 350',
-        '  Фото: hit-gyro.jpg',
-        '  Хит: да',
-        '# Шаурма',
-        'Шаурма классическая',
-        '  Большая: 300',
-        '  Маленькая: 250',
-        '  Фото: hit-classic.webp',
-        '  Хит: да',
-        '# Новые блюда',
-        'Салат: 200',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Добавки',
+          'Халапеньо: 30',
+          'Сыр: 40',
+          '# Напитки и соусы',
+          'Чай: 50',
+          '# Блюда',
+          'Данар: 300',
+          '  Фото: hit-danar.jpg',
+          '  Хит: да',
+          'Гиро: 350',
+          '  Фото: hit-gyro.jpg',
+          '  Хит: да',
+          '# Шаурма',
+          'Шаурма классическая',
+          '  Большая: 300',
+          '  Маленькая: 250',
+          '  Фото: hit-classic.webp',
+          '  Хит: да',
+          '# Новые блюда',
+          'Салат: 200',
+        ].join('\n'),
+      ),
     );
 
     expect(result.errors).toEqual([]);
@@ -276,6 +278,11 @@ test.describe('Устойчивость разбора и цены', () => {
       '    Описание:',
       '  # Добавки',
       '  Огурцы : 30 ₽ ',
+      '=== КОНТАКТЫ ===',
+      'Название: Стамбул',
+      'Телефон: +7 964 464-00-86',
+      'Адрес: Республика Адыгея, Адыгейск, проспект Ленина',
+      'Часы: пн–пт 10:00–22:00, сб–вс выходной',
     ];
     const rawSource = `\uFEFFwindow.STAMBUL_DATA = \`=== НАЧАЛО ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===\r\n${lines.join('\r\n')}\r\n=== КОНЕЦ ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===\`;\r\n`;
 
@@ -318,27 +325,29 @@ test.describe('Устойчивость разбора и цены', () => {
   test('разбирает меню без отступов, если блоки разделены пустыми строками', () => {
     const parse = createParser();
     const result = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Шаурма',
-        'Шаурма классическая',
-        'Большая: 300',
-        'Маленькая: 250',
-        'Описание: Классическая.',
-        'Фото: hit-classic.webp',
-        'Хит: да',
-        '',
-        '  Шаурма вегетарианская: 250',
-        '',
-        'Новый суп',
-        'Средняя порция: 200',
-        'Большая порция: 300',
-        '',
-        'Новый салат: 150',
-        '',
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Шаурма',
+          'Шаурма классическая',
+          'Большая: 300',
+          'Маленькая: 250',
+          'Описание: Классическая.',
+          'Фото: hit-classic.webp',
+          'Хит: да',
+          '',
+          '  Шаурма вегетарианская: 250',
+          '',
+          'Новый суп',
+          'Средняя порция: 200',
+          'Большая порция: 300',
+          '',
+          'Новый салат: 150',
+          '',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
     );
 
     expect(result.errors).toEqual([]);
@@ -365,20 +374,88 @@ test.describe('Устойчивость разбора и цены', () => {
     });
   });
 
+  test('новая позиция с одной ценой после блока вариантов не становится вариантом без пустой строки', () => {
+    const parse = createParser();
+    const result = parse(
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Новый суп',
+          '  Средняя порция: 200',
+          '  Большая порция: 300',
+          'Новый салат: 150',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
+    );
+
+    expect(result.errors).toEqual([]);
+    expect(
+      result.data.catalog.getItem('novyy-sup').variants.map((variant) => [
+        variant.label,
+        variant.price,
+      ]),
+    ).toEqual([
+      ['Средняя порция', 200],
+      ['Большая порция', 300],
+    ]);
+    expect(result.data.catalog.getItem('novyy-salat')).toMatchObject({
+      name: 'Новый салат',
+      variants: [{ id: 'standard', label: '', price: 150 }],
+    });
+  });
+
+  test('новая позиция с одной ценой после блока вариантов при едином отступе категории и позиций', () => {
+    const parse = createParser();
+    const result = parse(
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '  # Блюда',
+          '  Новый суп',
+          '    Средняя порция: 200',
+          '    Большая порция: 300',
+          '  Новый салат: 150',
+          '  # Добавки',
+          '  Огурцы: 30',
+        ].join('\n'),
+      ),
+    );
+
+    expect(result.errors).toEqual([]);
+    expect(
+      result.data.catalog.getItem('novyy-sup').variants.map((variant) => [
+        variant.label,
+        variant.price,
+      ]),
+    ).toEqual([
+      ['Средняя порция', 200],
+      ['Большая порция', 300],
+    ]);
+    expect(result.data.catalog.getItem('novyy-salat')).toMatchObject({
+      name: 'Новый салат',
+      variants: [{ id: 'standard', label: '', price: 150 }],
+    });
+  });
+
   test('принимает пробелы и знак ₽ в цене, форматирует рубли и отклоняет неверные цены с номером строки', () => {
     const parse = createParser();
     const valid = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Блюда',
-        'Первое: 0',
-        'Второе: 1 050 ₽',
-        'Третье: 50₽',
-        'Четвёртое: 300\u00A0\u202F₽',
-        'Пятое:  200 ₽ ',
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Первое: 0',
+          'Второе: 1 050 ₽',
+          'Третье: 50₽',
+          'Четвёртое: 300\u00A0\u202F₽',
+          'Пятое:  200 ₽ ',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
     );
     expect(valid.errors).toEqual([]);
     expect(valid.data.menu.items.slice(0, 5).map((item) => item.variants[0].price)).toEqual([
@@ -392,16 +469,18 @@ test.describe('Устойчивость разбора и цены', () => {
     expect(valid.data.catalog.formatPrice(1050)).toBe(`1\u00A0050\u00A0₽`);
 
     const invalid = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Блюда',
-        'Минус: -100',
-        'Дробь: 300.5',
-        'Буквы: сто',
-        'Пусто:',
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Блюда',
+          'Минус: -100',
+          'Дробь: 300.5',
+          'Буквы: сто',
+          'Пусто:',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
     );
     expect(invalid.data).toBeNull();
     expect(invalid.errors.map((error) => error.line)).toEqual([3, 4, 5, 6]);
@@ -419,6 +498,11 @@ test.describe('Устойчивость разбора и цены', () => {
       'Суп: not-a-price',
       '# Добавки',
       'Огурцы: 30',
+      '=== КОНТАКТЫ ===',
+      'Название: Стамбул',
+      'Телефон: +7 964 464-00-86',
+      'Адрес: Республика Адыгея, Адыгейск, проспект Ленина',
+      'Часы: пн–пт 10:00–22:00, сб–вс выходной',
     ];
     const rawSource = `\uFEFFwindow.STAMBUL_DATA = \`=== НАЧАЛО ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===\r\n${lines.join('\r\n')}\r\n=== КОНЕЦ ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===\`;\r\n`;
     const result = parse(rawSource);
@@ -428,7 +512,7 @@ test.describe('Устойчивость разбора и цены', () => {
 
     const dataSource = fs.readFileSync(path.join(ROOT, 'js', 'data.js'), 'utf8');
     const brokenSource = dataSource.replace('Большая: 300', 'Большая: триста');
-    const expectedLine = dataSource.split('\n').findIndex((line) => line.includes('Большая: 300')) + 1;
+    const expectedLine = lineNumberContaining(dataSource, 'Большая: 300');
     const broken = parse(brokenSource);
     expect(broken.errors).toHaveLength(1);
     expect(broken.errors[0].line).toBe(expectedLine);
@@ -478,7 +562,9 @@ test.describe('Ошибки разбора и результат', () => {
   test('валидирует обязательный раздел Добавки, дубли, коллизии id, позицию вне раздела и позицию без цены', () => {
     const parse = createParser();
 
-    const noAddons = parse('=== МЕНЮ ===\n# Шаурма\nШаурма классическая: 250');
+    const noAddons = parse(
+      withContacts('=== МЕНЮ ===\n# Шаурма\nШаурма классическая: 250'),
+    );
     expect(noAddons.data).toBeNull();
     expect(noAddons.errors).toHaveLength(1);
     expect(noAddons.errors[0].line).toBe(1);
@@ -486,13 +572,13 @@ test.describe('Ошибки разбора и результат', () => {
     expect(noAddons.errors[0].hint).toMatch(/нельзя переименовывать/i);
 
     const renamedAddons = parse(
-      '=== МЕНЮ ===\n# Дополнения\nОгурцы: 30',
+      withContacts('=== МЕНЮ ===\n# Дополнения\nОгурцы: 30'),
     );
     expect(renamedAddons.data).toBeNull();
     expect(renamedAddons.errors.some((error) => /Добавки/.test(error.message))).toBe(true);
 
     const outside = parse(
-      '=== МЕНЮ ===\nГиро: 350\n# Добавки\nОгурцы: 30',
+      withContacts('=== МЕНЮ ===\nГиро: 350\n# Добавки\nОгурцы: 30'),
     );
     expect(outside.data).toBeNull();
     expect(outside.errors).toHaveLength(1);
@@ -536,7 +622,7 @@ test.describe('Ошибки разбора и результат', () => {
   });
 
   test('разбирает раздел контактов, допускает пустые каналы и нормализует Telegram и WhatsApp', () => {
-    const parse = createParser({ requireContacts: true });
+    const parse = createParser();
     const result = parse(
       [
         '=== КОНТАКТЫ ===',
@@ -589,12 +675,12 @@ test.describe('Ошибки разбора и результат', () => {
     });
   });
 
-  test('по умолчанию требует раздел контактов и обязательные поля с номером строки', () => {
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-    const parse = (text) => browser.STAMBUL_DATA_PARSER.parse(text);
+  test('требует раздел контактов и обязательные поля с номером строки', () => {
+    const { parse } = loadParser();
 
     const noContacts = parse('=== МЕНЮ ===\n# Добавки\nОгурцы: 30');
     expect(noContacts.data).toBeNull();
+    expect(noContacts.usable).toBe(false);
     const missingSection = noContacts.errors.find((error) => /КОНТАКТЫ/.test(error.message));
     expect(missingSection).toMatchObject({ line: 1 });
     expect(missingSection.hint).toMatch(/Название/);
@@ -622,7 +708,7 @@ test.describe('Ошибки разбора и результат', () => {
   });
 
   test('валидирует неизвестные поля, строки без двоеточия, дубли и WhatsApp без цифр', () => {
-    const parse = createParser({ requireContacts: true });
+    const parse = createParser();
     const invalid = parse(
       [
         '=== КОНТАКТЫ ===',
@@ -656,7 +742,7 @@ test.describe('Ошибки разбора и результат', () => {
 
 test.describe('Полнота ошибок разбора', () => {
   test('покрывает отсутствие обязательных разделов, переименование Добавок и неизвестные строки и ключи', () => {
-    const parse = createParser({ requireContacts: true });
+    const parse = createParser();
 
     const empty = parse('');
     expect(empty.data).toBeNull();
@@ -670,14 +756,16 @@ test.describe('Полнота ошибок разбора', () => {
       expect(error.hint.trim().length).toBeGreaterThan(0);
     }
 
-    const renamedAddons = parse('=== МЕНЮ ===\n# Дополнения\nОгурцы: 30');
+    const renamedAddons = parse(
+      withContacts('=== МЕНЮ ===\n# Дополнения\nОгурцы: 30'),
+    );
     expect(renamedAddons.data).toBeNull();
     const addonsError = renamedAddons.errors.find((error) => /Добавки/.test(error.message));
     expect(addonsError).toMatchObject({ line: 1 });
     expect(addonsError.hint).toMatch(/нельзя переименовывать/i);
 
     const unknownSection = parse(
-      '=== МЕНЮ ===\n# Добавки\nОгурцы: 30\n=== ФОТО ===\nФото: nope.jpg',
+      withContacts('=== МЕНЮ ===\n# Добавки\nОгурцы: 30\n=== ФОТО ===\nФото: nope.jpg'),
     );
     expect(unknownSection.errors.find((error) => error.line === 4)).toMatchObject({
       message: expect.stringMatching(/Неизвестный раздел «ФОТО»/),
@@ -686,7 +774,9 @@ test.describe('Полнота ошибок разбора', () => {
       message: expect.stringMatching(/вне раздела/),
     });
 
-    const lineOutsideSection = parse('Просто строка\n=== МЕНЮ ===\n# Добавки\nОгурцы: 30');
+    const lineOutsideSection = parse(
+      withContacts('Просто строка\n=== МЕНЮ ===\n# Добавки\nОгурцы: 30'),
+    );
     expect(lineOutsideSection.errors.find((error) => error.line === 1)).toMatchObject({
       message: expect.stringMatching(/вне раздела/),
     });
@@ -712,14 +802,16 @@ test.describe('Полнота ошибок разбора', () => {
     expect(duplicateCase.errors[0].message).toMatch(/уже указана/);
 
     const categoryCollision = parse(
-      [
-        '=== МЕНЮ ===',
-        '# Салаты А',
-        'Салат: 100',
-        '# Салаты A',
-        '# Добавки',
-        'Огурцы: 30',
-      ].join('\n'),
+      withContacts(
+        [
+          '=== МЕНЮ ===',
+          '# Салаты А',
+          'Салат: 100',
+          '# Салаты A',
+          '# Добавки',
+          'Огурцы: 30',
+        ].join('\n'),
+      ),
     );
     expect(categoryCollision.data).toBeNull();
     expect(categoryCollision.errors).toHaveLength(1);
@@ -761,6 +853,7 @@ test.describe('Полнота ошибок разбора', () => {
         result = parse(input);
       }, `вход: ${String(input)}`).not.toThrow();
       expect(result.data).toBeNull();
+      expect(result.usable).toBe(false);
       expect(Array.isArray(result.errors)).toBe(true);
       expect(result.errors.length).toBeGreaterThan(0);
       for (const error of result.errors) {
@@ -773,7 +866,7 @@ test.describe('Полнота ошибок разбора', () => {
       }
     }
 
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
+    const { browser, parse: parseWithBrowser } = loadParser();
     browser.STAMBUL_CATALOG_MODULE = {
       create() {
         throw new Error('сбой построения каталога');
@@ -781,12 +874,10 @@ test.describe('Полнота ошибок разбора', () => {
     };
     let failed;
     expect(() => {
-      failed = browser.STAMBUL_DATA_PARSER.parse(
-        minimalMenu(['# Блюда', 'Гиро: 350']),
-        { requireContacts: false },
-      );
+      failed = parseWithBrowser(minimalMenu(['# Блюда', 'Гиро: 350']));
     }).not.toThrow();
     expect(failed.data).toBeNull();
+    expect(failed.usable).toBe(false);
     expect(failed.errors.length).toBeGreaterThan(0);
     expect(failed.errors[0].line).toBeGreaterThanOrEqual(1);
     expect(failed.errors[0].message).toMatch(/Не удалось разобрать/);
@@ -794,11 +885,12 @@ test.describe('Полнота ошибок разбора', () => {
   });
 
   test('без загруженного Файла данных сохраняет структурированную ошибку и пустой Каталог', () => {
-    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
+    const { browser } = loadParser();
     const result = browser.STAMBUL_DATA_RESULT;
 
     expect(result).toBeTruthy();
     expect(result.data).toBeNull();
+    expect(result.usable).toBe(false);
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toMatchObject({ line: 1 });
     expect(result.errors[0].message).toMatch(/Не удалось прочитать Файл данных/);
@@ -810,7 +902,7 @@ test.describe('Полнота ошибок разбора', () => {
   });
 
   test('сообщает точные номера строк нескольких ошибок с BOM, CRLF и служебной обёрткой', () => {
-    const parse = createParser({ requireContacts: true });
+    const parse = createParser();
     const lines = [
       '=== КОНТАКТЫ ===',
       'Название: Стамбул',
@@ -850,8 +942,7 @@ test.describe('Полнота ошибок разбора', () => {
 
 test.describe('Данные меню по умолчанию', () => {
   test('совпадают с прежними названиями, ценами, вариантами, описаниями и фото', () => {
-    const browser = loadDataScripts();
-    const menu = browser.STAMBUL_MENU;
+    const { menu, catalog: browserCatalog } = loadStoreData();
     const byId = new Map(menu.items.map((item) => [item.id, item]));
 
     expect(menu.items.map((item) => item.id)).toEqual([
@@ -953,7 +1044,6 @@ test.describe('Данные меню по умолчанию', () => {
       'danar',
     ]);
 
-    const browserCatalog = browser.STAMBUL_CATALOG;
     expect(browserCatalog.supportsAddons(browserCatalog.getItem('shawarma-classic'))).toBe(true);
     expect(browserCatalog.supportsAddons(browserCatalog.getItem('gyro'))).toBe(true);
     expect(browserCatalog.supportsAddons(browserCatalog.getItem('fries'))).toBe(true);
@@ -985,14 +1075,14 @@ test.describe('Данные меню по умолчанию', () => {
     const source = fs.readFileSync(path.join(ROOT, 'js', 'data.js'), 'utf8');
     expect(source).toContain('window.STAMBUL_DATA');
     expect(source).toMatch(/^window\.STAMBUL_DATA\s*=\s*`/);
-    expect(source).toContain('=== КОНТАКТЫ ===');
-    expect(source).toContain('Название: Стамбул');
-    expect(source).toContain('Телефон: +7 964 464-00-86');
+    expect(source).toMatch(/^=== КОНТАКТЫ ===$/m);
+    expect(source).toMatch(/^Название: Стамбул$/m);
+    expect(source).toMatch(/^Телефон: \+7 964 464-00-86$/m);
     expect(source).toMatch(/^WhatsApp: \+79891433775$/m);
     expect(source).toMatch(/^Telegram: chronos1231$/m);
     expect(source).toMatch(/^MAX: https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+$/m);
-    expect(source).toContain('Адрес: Республика Адыгея, Адыгейск, проспект Ленина');
-    expect(source).toContain('Часы: пн–пт 10:00–22:00, сб–вс выходной');
+    expect(source).toMatch(/^Адрес: Республика Адыгея, Адыгейск, проспект Ленина$/m);
+    expect(source).toMatch(/^Часы: пн–пт 10:00–22:00, сб–вс выходной$/m);
     expect(source).toContain('=== МЕНЮ ===');
     expect(source).toContain('# Шаурма');
     expect(source).toContain('Шаурма классическая');
