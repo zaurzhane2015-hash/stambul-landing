@@ -16,6 +16,7 @@ const {
   waitForFonts,
   expectVisibleFocus,
   auditContrast,
+  routeDataFile,
 } = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -770,7 +771,7 @@ test.describe('Семантика, доступность и контент', ()
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('телефон, адрес и часы берутся из конфигурации и совпадают во всех местах страницы', async ({
+  test('телефон, адрес и часы берутся из Файла данных и совпадают во всех местах страницы', async ({
     page,
   }) => {
     const customConfig = {
@@ -782,13 +783,7 @@ test.describe('Семантика, доступность и контент', ()
       address: 'Тестовый адрес, 1',
       hours: 'ежедневно 09:00–21:00',
     };
-    await page.route('**/js/config.js', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'text/javascript; charset=utf-8',
-        body: `window.STAMBUL_CONFIG = ${JSON.stringify(customConfig)};`,
-      }),
-    );
+    await routeDataFile(page, customConfig);
 
     const issues = await openHome(page);
     const contacts = await page.evaluate(() => ({

@@ -13,6 +13,7 @@ const {
   openHome,
   expectImageLoaded,
   expectVisibleFocus,
+  routeDataFile,
 } = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -443,25 +444,20 @@ test.describe('Hero, преимущества и футер', () => {
   });
 });
 
-test.describe('Конфигурация заведения', () => {
-  test('название, телефон, адрес и часы берутся из одного конфигурационного блока', async ({ page }) => {
+test.describe('Контакты заведения из Файла данных', () => {
+  test('название, телефон, адрес и часы берутся из раздела контактов Файла данных', async ({ page }) => {
     const customConfig = {
       name: 'Босфор',
       phone: '+7 900 000-00-00',
       whatsapp: '79000000000',
       telegramUsername: '',
+      maxProfileUrl: '',
       address: 'Тестовый адрес, 1',
       hours: 'ежедневно 09:00–21:00',
     };
     const customTitle = `${customConfig.name} — шаурма в Адыгейске`;
 
-    await page.route('**/js/config.js', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'text/javascript; charset=utf-8',
-        body: `window.STAMBUL_CONFIG = ${JSON.stringify(customConfig)};`,
-      }),
-    );
+    await routeDataFile(page, customConfig);
 
     const issues = await openHome(page);
 
@@ -523,20 +519,17 @@ test.describe('Конфигурация заведения', () => {
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('в конфигурации есть тестовые контакты Telegram/WhatsApp, заполненный maxProfileUrl и комментарии на русском', async () => {
-    const configSource = fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8');
+  test('в Файле данных есть тестовые контакты Telegram/WhatsApp, заполненный MAX и понятные русские поля', async () => {
+    const dataSource = fs.readFileSync(path.join(ROOT, 'js', 'data.js'), 'utf8');
 
-    expect(configSource).toMatch(/telegramUsername\s*:\s*['"]chronos1231['"]/);
-    expect(configSource).toMatch(/whatsapp\s*:\s*['"]\+?79891433775['"]/);
-    expect(configSource).toMatch(/maxProfileUrl\s*:\s*['"]https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+['"]/);
-    expect(configSource).toMatch(
-      /\/\/[^\n]*[А-Яа-яЁё][^\n]*\n\s*maxProfileUrl\s*:/,
-    );
-    expect(configSource).toMatch(/\/\/[^\n]*[А-Яа-яЁё][^\n]*/);
-    expect(configSource).toMatch(/комментар|укажите|впишите|username/i);
-    expect(configSource).toMatch(/phone\s*:/);
-    expect(configSource).toMatch(/whatsapp\s*:/);
-    expect(configSource).toMatch(/address\s*:/);
-    expect(configSource).toMatch(/hours\s*:/);
+    expect(dataSource).toContain('=== КОНТАКТЫ ===');
+    expect(dataSource).toMatch(/^Название: Стамбул$/m);
+    expect(dataSource).toMatch(/^Телефон: \+7 964 464-00-86$/m);
+    expect(dataSource).toMatch(/^WhatsApp: \+79891433775$/m);
+    expect(dataSource).toMatch(/^Telegram: chronos1231$/m);
+    expect(dataSource).toMatch(/^MAX: https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+$/m);
+    expect(dataSource).toMatch(/^Адрес: Республика Адыгея, Адыгейск, проспект Ленина$/m);
+    expect(dataSource).toMatch(/^Часы: пн–пт 10:00–22:00, сб–вс выходной$/m);
+    expect(fs.existsSync(path.join(ROOT, 'js', 'config.js'))).toBe(false);
   });
 });

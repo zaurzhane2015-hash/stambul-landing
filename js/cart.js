@@ -223,7 +223,8 @@
   }
 
   function getConfig() {
-    return window.STAMBUL_CONFIG || {};
+    const result = window.STAMBUL_DATA_RESULT;
+    return (result && result.data && result.data.config) || window.STAMBUL_CONFIG || {};
   }
 
   function getSiteName() {

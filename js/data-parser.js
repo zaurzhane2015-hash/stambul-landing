@@ -200,7 +200,7 @@
 
   function parseData(input, options) {
     const settings = options || {};
-    const requireContacts = Boolean(settings.requireContacts);
+    const requireContacts = settings.requireContacts !== false;
     const errors = [];
 
     function addError(line, message, hint) {
@@ -443,6 +443,14 @@
           line,
           `Неизвестное поле «${rawKey}» в разделе контактов`,
           'Допустимые поля: Название, Телефон, WhatsApp, Telegram, MAX, Адрес, Часы.',
+        );
+        return;
+      }
+      if (contactsRaw.has(canonical)) {
+        addError(
+          line,
+          `Поле «${CONTACT_LABELS[canonical]}» уже указано в разделе контактов`,
+          `Оставьте в разделе контактов только одну строку «${CONTACT_LABELS[canonical]}: ...».`,
         );
         return;
       }
@@ -724,7 +732,7 @@
         name: rawValue('name'),
         phone: rawValue('phone'),
         whatsapp: whatsappDigits ? `+${whatsappDigits}` : '',
-        telegramUsername: rawValue('telegramUsername').replace(/^@+/, ''),
+        telegramUsername: rawValue('telegramUsername').replace(/^@+/, '').trim(),
         maxProfileUrl: rawValue('maxProfileUrl'),
         address: rawValue('address'),
         hours: rawValue('hours'),
@@ -770,11 +778,13 @@
     window.STAMBUL_DATA_RESULT = result;
 
     if (result.data) {
+      window.STAMBUL_CONFIG = result.data.config;
       window.STAMBUL_MENU = result.data.menu;
       window.STAMBUL_CATALOG = result.data.catalog;
       return;
     }
 
+    window.STAMBUL_CONFIG = null;
     const emptyMenu = {
       categories: [],
       hits: [],

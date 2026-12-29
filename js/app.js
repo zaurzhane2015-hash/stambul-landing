@@ -1,7 +1,9 @@
 'use strict';
 
 (function () {
-  const config = window.STAMBUL_CONFIG || {};
+  const dataResult = window.STAMBUL_DATA_RESULT;
+  const config =
+    (dataResult && dataResult.data && dataResult.data.config) || window.STAMBUL_CONFIG || {};
   const catalog = window.STAMBUL_CATALOG;
 
   function normalizePhone(value) {

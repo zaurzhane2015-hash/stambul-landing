@@ -11,9 +11,10 @@ function loadDataScripts() {
   return loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']);
 }
 
-function createParser() {
+function createParser(defaultOptions = { requireContacts: false }) {
   const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
-  return (text, options) => browser.STAMBUL_DATA_PARSER.parse(text, options);
+  return (text, options) =>
+    browser.STAMBUL_DATA_PARSER.parse(text, { ...defaultOptions, ...(options || {}) });
 }
 
 function minimalMenu(lines) {
@@ -52,6 +53,17 @@ test.describe('Файл данных меню и разбор', () => {
     ]);
     expect(browser.STAMBUL_DATA_RESULT.data.menu).toBe(menu);
     expect(browser.STAMBUL_DATA_RESULT.data.catalog).toBe(catalog);
+    expect(browser.STAMBUL_DATA_RESULT.data.config).toEqual({
+      name: 'Стамбул',
+      phone: '+7 964 464-00-86',
+      whatsapp: '+79891433775',
+      telegramUsername: 'chronos1231',
+      maxProfileUrl:
+        'https://max.ru/u/f9LHodD0cOIZORMWL3Gip7bFRQi_xoWCVIh68i2rW3FRs172U6KRvPlaPCY',
+      address: 'Республика Адыгея, Адыгейск, проспект Ленина',
+      hours: 'пн–пт 10:00–22:00, сб–вс выходной',
+    });
+    expect(browser.STAMBUL_CONFIG).toEqual(browser.STAMBUL_DATA_RESULT.data.config);
   });
 });
 
@@ -523,8 +535,8 @@ test.describe('Ошибки разбора и результат', () => {
     expect(noPrice.errors[0].message).toMatch(/не указана цена/);
   });
 
-  test('разбирает необязательный раздел контактов и нормализует Telegram и WhatsApp', () => {
-    const parse = createParser();
+  test('разбирает раздел контактов, допускает пустые каналы и нормализует Telegram и WhatsApp', () => {
+    const parse = createParser({ requireContacts: true });
     const result = parse(
       [
         '=== КОНТАКТЫ ===',
@@ -552,6 +564,93 @@ test.describe('Ошибки разбора и результат', () => {
       address: 'Республика Адыгея, Адыгейск, проспект Ленина',
       hours: 'пн–пт 10:00–22:00, сб–вс выходной',
     });
+
+    const emptyChannels = parse(
+      [
+        '=== КОНТАКТЫ ===',
+        'название: Стамбул',
+        'телефон: +7 964 464-00-86',
+        'WhatsApp:',
+        'TELEGRAM:',
+        'max:',
+        'Адрес: Республика Адыгея, Адыгейск, проспект Ленина',
+        'часы: пн–пт 10:00–22:00, сб–вс выходной',
+        '',
+        '=== МЕНЮ ===',
+        '# Добавки',
+        'Огурцы: 30',
+      ].join('\n'),
+    );
+    expect(emptyChannels.errors).toEqual([]);
+    expect(emptyChannels.data.config).toMatchObject({
+      whatsapp: '',
+      telegramUsername: '',
+      maxProfileUrl: '',
+    });
+  });
+
+  test('по умолчанию требует раздел контактов и обязательные поля с номером строки', () => {
+    const browser = loadBrowserScripts(['js/catalog.js', 'js/data-parser.js']);
+    const parse = (text) => browser.STAMBUL_DATA_PARSER.parse(text);
+
+    const noContacts = parse('=== МЕНЮ ===\n# Добавки\nОгурцы: 30');
+    expect(noContacts.data).toBeNull();
+    const missingSection = noContacts.errors.find((error) => /КОНТАКТЫ/.test(error.message));
+    expect(missingSection).toMatchObject({ line: 1 });
+    expect(missingSection.hint).toMatch(/Название/);
+    expect(missingSection.hint).toMatch(/Телефон/);
+
+    const missingFields = parse(
+      [
+        '=== КОНТАКТЫ ===',
+        'Название: Стамбул',
+        'Телефон: +7 964 464-00-86',
+        'Адрес:',
+        '',
+        '=== МЕНЮ ===',
+        '# Добавки',
+        'Огурцы: 30',
+      ].join('\n'),
+    );
+    expect(missingFields.data).toBeNull();
+    const addressError = missingFields.errors.find((error) => /Адрес/.test(error.message));
+    const hoursError = missingFields.errors.find((error) => /Часы/.test(error.message));
+    expect(addressError).toMatchObject({ line: 4 });
+    expect(addressError.hint).toMatch(/Адрес/);
+    expect(hoursError).toMatchObject({ line: 1 });
+    expect(hoursError.hint).toMatch(/Часы/);
+  });
+
+  test('валидирует неизвестные поля, строки без двоеточия, дубли и WhatsApp без цифр', () => {
+    const parse = createParser({ requireContacts: true });
+    const invalid = parse(
+      [
+        '=== КОНТАКТЫ ===',
+        'Название: Стамбул',
+        'Телефон: +7 964 464-00-86',
+        'WhatsApp: нет номера',
+        'Telegram:',
+        'MAX:',
+        'Адрес: Республика Адыгея, Адыгейск, проспект Ленина',
+        'Часы: пн–пт 10:00–22:00, сб–вс выходной',
+        'Сайт: https://example.ru',
+        'Просто строка',
+        'Телефон: +7 000 000-00-00',
+        '',
+        '=== МЕНЮ ===',
+        '# Добавки',
+        'Огурцы: 30',
+      ].join('\n'),
+    );
+
+    expect(invalid.data).toBeNull();
+    expect(invalid.errors.map((error) => error.line).sort((a, b) => a - b)).toEqual([4, 9, 10, 11]);
+    expect(
+      invalid.errors.find((error) => error.line === 4).message,
+    ).toMatch(/WhatsApp/);
+    expect(invalid.errors.find((error) => error.line === 9).message).toMatch(/Неизвестное поле «Сайт»/);
+    expect(invalid.errors.find((error) => error.line === 10).message).toMatch(/Не удалось разобрать/);
+    expect(invalid.errors.find((error) => error.line === 11).message).toMatch(/уже указано/i);
   });
 });
 
@@ -669,19 +768,37 @@ test.describe('Данные меню по умолчанию', () => {
     expect(browserCatalog.formatPrice(1250)).toBe(`1\u00A0250\u00A0₽`);
   });
 
-  test('главная страница подключает новый Файл данных, а прежний js/menu.js упразднён', () => {
-    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-    expect(html).toMatch(/<script src="js\/data\.js"><\/script>/);
-    expect(html).toMatch(/<script src="js\/catalog\.js"><\/script>/);
-    expect(html).toMatch(/<script src="js\/data-parser\.js"><\/script>/);
-    expect(html).not.toContain('js/menu.js');
+  test('главная и политика подключают Файл данных, а прежние js/menu.js и js/config.js упразднены', () => {
+    const home = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const privacy = fs.readFileSync(path.join(ROOT, 'privacy.html'), 'utf8');
+    for (const [label, html] of [
+      ['главная', home],
+      ['политика', privacy],
+    ]) {
+      expect(html, `${label}: подключение Файла данных`).toMatch(/<script src="js\/data\.js"><\/script>/);
+      expect(html, `${label}: разбор Файла данных`).toMatch(
+        /<script src="js\/data-parser\.js"><\/script>/,
+      );
+      expect(html, `${label}: прежний конфигурационный скрипт`).not.toContain('js/config.js');
+      expect(html, `${label}: прежний каталог меню`).not.toContain('js/menu.js');
+    }
+    expect(home).toMatch(/<script src="js\/catalog\.js"><\/script>/);
     expect(fs.existsSync(path.join(ROOT, 'js', 'menu.js'))).toBe(false);
+    expect(fs.existsSync(path.join(ROOT, 'js', 'config.js'))).toBe(false);
   });
 
-  test('в исходном файле данных нет объектного JS-описания меню и он читается как прайс-лист', () => {
+  test('в исходном файле данных есть раздел контактов и меню читается как прайс-лист', () => {
     const source = fs.readFileSync(path.join(ROOT, 'js', 'data.js'), 'utf8');
     expect(source).toContain('window.STAMBUL_DATA');
     expect(source).toMatch(/^window\.STAMBUL_DATA\s*=\s*`/);
+    expect(source).toContain('=== КОНТАКТЫ ===');
+    expect(source).toContain('Название: Стамбул');
+    expect(source).toContain('Телефон: +7 964 464-00-86');
+    expect(source).toMatch(/^WhatsApp: \+79891433775$/m);
+    expect(source).toMatch(/^Telegram: chronos1231$/m);
+    expect(source).toMatch(/^MAX: https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+$/m);
+    expect(source).toContain('Адрес: Республика Адыгея, Адыгейск, проспект Ленина');
+    expect(source).toContain('Часы: пн–пт 10:00–22:00, сб–вс выходной');
     expect(source).toContain('=== МЕНЮ ===');
     expect(source).toContain('# Шаурма');
     expect(source).toContain('Шаурма классическая');
