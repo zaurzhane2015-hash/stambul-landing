@@ -352,9 +352,21 @@
           row.className = 'menu-item';
           row.dataset.itemId = menuItem.id;
 
+          const info = document.createElement('div');
+          info.className = 'menu-item__info';
+
           const name = document.createElement('span');
           name.className = 'menu-item__name';
           name.textContent = menuItem.name;
+          info.append(name);
+
+          if (menuItem.description) {
+            const description = document.createElement('p');
+            description.className = 'menu-item__description';
+            description.dataset.menuDescription = '';
+            description.textContent = menuItem.description;
+            info.append(description);
+          }
 
           const actions = document.createElement('div');
           actions.className = 'menu-item__actions';
@@ -371,7 +383,7 @@
             }
           });
 
-          row.append(name, actions);
+          row.append(info, actions);
           list.append(row);
         });
 
