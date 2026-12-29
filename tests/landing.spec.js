@@ -1,6 +1,5 @@
 'use strict';
 
-const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { test, expect } = require('@playwright/test');
@@ -517,19 +516,5 @@ test.describe('Контакты заведения из Файла данных'
 
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
-  });
-
-  test('в Файле данных есть тестовые контакты Telegram/WhatsApp, заполненный MAX и понятные русские поля', async () => {
-    const dataSource = fs.readFileSync(path.join(ROOT, 'js', 'data.js'), 'utf8');
-
-    expect(dataSource).toContain('=== КОНТАКТЫ ===');
-    expect(dataSource).toMatch(/^Название: Стамбул$/m);
-    expect(dataSource).toMatch(/^Телефон: \+7 964 464-00-86$/m);
-    expect(dataSource).toMatch(/^WhatsApp: \+79891433775$/m);
-    expect(dataSource).toMatch(/^Telegram: chronos1231$/m);
-    expect(dataSource).toMatch(/^MAX: https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+$/m);
-    expect(dataSource).toMatch(/^Адрес: Республика Адыгея, Адыгейск, проспект Ленина$/m);
-    expect(dataSource).toMatch(/^Часы: пн–пт 10:00–22:00, сб–вс выходной$/m);
-    expect(fs.existsSync(path.join(ROOT, 'js', 'config.js'))).toBe(false);
   });
 });

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Памятка владельцу: меню и контакты в одном файле</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 8mm 9mm;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #e9e9e9;
+      color: #151515;
+      font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+      font-size: 8.5pt;
+      line-height: 1.26;
+    }
+
+    .sheet {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 8mm auto;
+      padding: 8mm 9mm;
+      background: #fff;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18);
+    }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6mm;
+      margin-bottom: 2mm;
+      padding-bottom: 1.4mm;
+      border-bottom: 1.6pt solid #151515;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 13.2pt;
+      line-height: 1.1;
+    }
+
+    .lead {
+      max-width: 82mm;
+      margin: 0;
+      font-size: 8.5pt;
+      text-align: right;
+    }
+
+    .columns {
+      column-count: 2;
+      column-gap: 6mm;
+      column-fill: balance;
+    }
+
+    section {
+      margin: 0 0 1.6mm;
+      break-inside: avoid;
+    }
+
+    h2 {
+      margin: 0 0 0.7mm;
+      padding-bottom: 0.3mm;
+      border-bottom: 0.6pt solid #bdbdbd;
+      font-size: 9.3pt;
+    }
+
+    p {
+      margin: 0 0 0.8mm;
+    }
+
+    ul,
+    ol {
+      margin: 0 0 0.8mm;
+      padding-left: 4.2mm;
+    }
+
+    li {
+      margin: 0 0 0.35mm;
+    }
+
+    code,
+    pre {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 7.8pt;
+    }
+
+    code {
+      padding: 0 0.35mm;
+      background: #f0f0f0;
+      border-radius: 0.6mm;
+    }
+
+    pre {
+      margin: 0.5mm 0 0.8mm;
+      padding: 1mm 1.2mm;
+      background: #f4f4f4;
+      border-left: 1.2pt solid #555;
+      line-height: 1.2;
+      white-space: pre-wrap;
+    }
+
+    .rule {
+      margin: 0.8mm 0;
+      padding: 1mm 1.4mm;
+      border: 0.8pt solid #151515;
+      background: #f7f7f7;
+      font-weight: 700;
+    }
+
+    .warn {
+      color: #7a1010;
+    }
+
+    @media print {
+      body {
+        background: #fff;
+      }
+
+      .sheet {
+        width: auto;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <h1>Памятка владельцу: меню и контакты в одном файле</h1>
+      <p class="lead">Меню, цены, описания и контакты — в одном файле <strong>js/data.js</strong>. Это обычный текст, его правят в Блокноте.</p>
+    </header>
+
+    <div class="columns">
+      <section>
+        <h2>Открыть и сохранить</h2>
+        <ol>
+          <li>Работайте с копией папки сайта. Откройте <code>js/data.js</code> в Блокноте: правой кнопкой → «Открыть с помощью» → «Блокнот».</li>
+          <li>После правки: <strong>«Файл → Сохранить как» → кодировка UTF-8 → имя <code>data.js</code></strong>. Не используйте Word и не меняйте расширение.</li>
+          <li>В файле разделы <code>=== КОНТАКТЫ ===</code> и <code>=== МЕНЮ ===</code>; категории начинаются с <code>#</code> (например, <code># Шаурма</code>). Отступ в два пробела у вариантов и полей сохраняйте. Если не делаете отступы у вариантов, отделяйте блюда пустой строкой.</li>
+        </ol>
+      </section>
+
+      <section>
+        <h2>Не трогайте</h2>
+        <ul>
+          <li><strong>Служебные строки</strong> в начале и конце файла (между ними — весь остальной текст):</li>
+        </ul>
+        <pre>window.STAMBUL_DATA = `=== НАЧАЛО ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===
+...
+=== КОНЕЦ ФАЙЛА ДАННЫХ — НЕ МЕНЯЙТЕ ЭТУ СТРОКУ ===`;</pre>
+        <ul>
+          <li>Не удаляйте и не меняйте их, включая обратные кавычки и слова «НЕ МЕНЯЙТЕ».</li>
+          <li><strong>Строки <code>Фото:</code></strong> у существующих блюд — фото заменяет и добавляет только разработчик.</li>
+          <li><strong>Заголовок <code># Добавки</code></strong> — раздел служебный, его нельзя переименовывать или удалять; цены и названия добавок внутри менять можно.</li>
+          <li>Заголовки разделов и двоеточия после названий полей.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Цена, название, описание</h2>
+        <p>Цена — целое число рублей (<code>300</code> или <code>300 ₽</code>), не <code>300.50</code>, не «триста» и не отрицательное число.</p>
+        <ul>
+          <li><strong>Цена. Было:</strong> <code>Фахитос: 300</code> → <strong>Стало:</strong> <code>Фахитос: 320</code>.</li>
+          <li><strong>Размеры</strong> (каждый на своей строке с отступом). <strong>Было:</strong> <code>Большая: 300</code>, <code>Маленькая: 250</code> → <strong>Стало:</strong> <code>Большая: 320</code>, <code>Маленькая: 270</code>.</li>
+          <li><strong>Название. Было:</strong> <code>Фахитос: 300</code> → <strong>Стало:</strong> <code>Фахитос с курицей: 300</code>.</li>
+          <li><strong>Описание</strong> — необязательная строка <code>Описание:</code> под блюдом (можно с двоеточиями). <strong>Было:</strong> <code>Описание: Гиро — самостоятельное блюдо. Одна порция.</code> → <strong>Стало:</strong> <code>Описание: Гиро с курицей и соусом. Одна порция.</code> Убрать описание: удалить строку <code>Описание:</code> или оставить её пустой.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Добавить, удалить или скрыть блюдо</h2>
+        <ul>
+          <li><strong>Добавить:</strong> вставьте в нужную категорию <code>Салат овощной: 250</code> или блок с вариантами:
+            <pre>Новый суп
+  Средняя порция: 200
+  Большая порция: 300</pre>
+          </li>
+          <li><strong>Удалить:</strong> удалите весь блок блюда — название, варианты, <code>Описание:</code>, <code>Фото:</code>, <code>Хит:</code>, <code>Скрыто:</code>.</li>
+          <li><strong>Скрыть на время:</strong> добавьте под блюдом <code>Скрыто: да</code> (с отступом). Блюдо пропадёт из меню, Хитов, Добавок и Корзины, но останется в файле; вернуть — <code>Скрыто: нет</code> или удалить строку.</li>
+          <li>Порядок блюд, Хитов и категорий — как в файле: переставляйте блоки целиком. Новая категория — <code># Название</code> (кроме <code># Добавки</code>). Добавка — строка <code>Сухарики: 25</code> в разделе <code># Добавки</code>; удаление строки убирает добавку.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Хит</h2>
+        <p>Под блюдом с уже существующей строкой <code>Фото:</code> добавьте <code>Хит: да</code> (с отступом); снять — <code>Хит: нет</code> или удалить строку. Без <code>Фото:</code> отметить блюдо Хитом нельзя: сайт покажет ошибку и попросит обратиться к разработчику.</p>
+      </section>
+
+      <section>
+        <h2>Контакты и каналы</h2>
+        <p>В разделе <code>=== КОНТАКТЫ ===</code> семь строк: <code>Название</code>, <code>Телефон</code>, <code>WhatsApp</code>, <code>Telegram</code>, <code>MAX</code>, <code>Адрес</code>, <code>Часы</code>. Меняйте только текст после двоеточия.</p>
+        <ul>
+          <li><strong>Было:</strong> <code>Телефон: +7 964 464-00-86</code>, <code>Часы: пн–пт 10:00–22:00, сб–вс выходной</code> → <strong>Стало:</strong> <code>Телефон: +7 900 000-00-00</code>, <code>Часы: пн–вс 10:00–23:00</code>.</li>
+          <li><code>Название</code>, <code>Телефон</code>, <code>Адрес</code>, <code>Часы</code> обязательны и не могут быть пустыми; они обновятся на главной и на странице политики.</li>
+          <li><code>WhatsApp</code> — номер с <code>+</code> или без; пустое поле (ничего после двоеточия) скрывает кнопку WhatsApp. <code>Telegram</code> — имя (можно с <code>@</code>); пустое поле скрывает кнопку Telegram.</li>
+          <li><code>MAX</code> — полная ссылка <code>https://max.ru/...</code>; пустое поле оставляет официальный экран отправки MAX.</li>
+          <li>Не добавляйте свои поля и не переименовывайте эти семь строк.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Проверка и публикация</h2>
+        <ol>
+          <li>Сохраните файл в UTF-8 и откройте <code>index.html</code> из папки сайта в браузере (интернет не нужен). Проверьте Хиты, меню и описания, цены, скрытые блюда, Добавки и контакты, затем контакты на <code>privacy.html</code>; после правки обновляйте страницу (F5).</li>
+          <li>Если всё верно — пришлите разработчику только изменённый <code>js/data.js</code> (или всю папку, если он просил). Разработчик проверит файл тестами и опубликует; до публикации рабочий сайт не меняется.</li>
+        </ol>
+        <p class="rule">Сомневаетесь — пришли файл, проверю и опубликую.</p>
+      </section>
+
+      <section>
+        <h2>Если появилась ошибка</h2>
+        <p>Вместо сайта вы увидите экран «В файле данных есть ошибки» со списком <strong>«Строка N: …»</strong> и подсказкой «Как исправить». Номер строки считается от первой строки файла — найдите её в Блокноте, исправьте, сохраните в UTF-8 и обновите страницу.</p>
+        <p>Частые причины: нецелая или отрицательная цена, пустое обязательное поле, пропущено двоеточие, одинаковые названия, <code>Хит: да</code> без фото, переименован <code># Добавки</code>, удалена служебная строка. Если исправить не получается — пришлите файл разработчику.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

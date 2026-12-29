@@ -4,14 +4,16 @@
  * Модуль разбора Файла данных заведения.
  *
  * Принимает текст прайс-листа (как есть или в служебной JS-обёртке
- * window.STAMBUL_DATA = `...`;) и возвращает { data, errors }:
+ * window.STAMBUL_DATA = `...`;) и возвращает { data, errors, usable }:
  * data — прежние доменные данные (config, menu, catalog) или null,
  * если файл с ошибками; errors — список { line, message, hint } с номерами
- * строк реального файла. Разбор никогда не выбрасывает исключение.
+ * строк реального файла; usable — true, когда данные пригодны к показу.
+ * Разбор никогда не выбрасывает исключение.
  *
- * При загрузке скрипта, если задан window.STAMBUL_DATA, результат
- * сохраняется в window.STAMBUL_DATA_RESULT, а совместимые публичные
- * данные — в window.STAMBUL_MENU и window.STAMBUL_CATALOG.
+ * При загрузке скрипта результат разбора window.STAMBUL_DATA (или ошибка,
+ * если текста данных нет) всегда сохраняется в window.STAMBUL_DATA_RESULT,
+ * а совместимые публичные данные — в window.STAMBUL_CONFIG, window.STAMBUL_MENU
+ * и window.STAMBUL_CATALOG. window.STAMBUL_DATA_PARSER = { parse, contactLabels }.
  */
 (function () {
   const IMAGE_REGISTRY = Object.freeze({
@@ -85,25 +87,25 @@
     '9 шт.': 'pcs-9',
   });
 
-  const CONTACT_FIELDS = Object.freeze({
-    'название': 'name',
-    'телефон': 'phone',
-    'whatsapp': 'whatsapp',
-    'telegram': 'telegramUsername',
-    'max': 'maxProfileUrl',
-    'адрес': 'address',
-    'часы': 'hours',
-  });
+  const CONTACT_FIELDS = Object.freeze([
+    Object.freeze({ key: 'name', label: 'Название', required: true }),
+    Object.freeze({ key: 'phone', label: 'Телефон', required: true }),
+    Object.freeze({ key: 'whatsapp', label: 'WhatsApp', required: false }),
+    Object.freeze({ key: 'telegramUsername', label: 'Telegram', required: false }),
+    Object.freeze({ key: 'maxProfileUrl', label: 'MAX', required: false }),
+    Object.freeze({ key: 'address', label: 'Адрес', required: true }),
+    Object.freeze({ key: 'hours', label: 'Часы', required: true }),
+  ]);
 
-  const CONTACT_LABELS = Object.freeze({
-    name: 'Название',
-    phone: 'Телефон',
-    whatsapp: 'WhatsApp',
-    telegramUsername: 'Telegram',
-    maxProfileUrl: 'MAX',
-    address: 'Адрес',
-    hours: 'Часы',
-  });
+  const CONTACT_FIELDS_BY_NAME = new Map(
+    CONTACT_FIELDS.map((field) => [field.label.toLowerCase(), field]),
+  );
+
+  const CONTACT_LABELS = Object.freeze(
+    Object.fromEntries(CONTACT_FIELDS.map((field) => [field.key, field.label])),
+  );
+
+  const CONTACT_FIELD_LIST = CONTACT_FIELDS.map((field) => field.label).join(', ');
 
   const TRANSLITERATION = Object.freeze({
     а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh',
@@ -112,6 +114,10 @@
     ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu',
     я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g',
   });
+
+  function hasOwn(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
 
   function normalizeSpaces(value) {
     return String(value).replace(/\s+/g, ' ').trim();
@@ -125,7 +131,7 @@
     const text = normalizeSpaces(value).toLowerCase();
     let result = '';
     for (const char of text) {
-      if (Object.prototype.hasOwnProperty.call(TRANSLITERATION, char)) {
+      if (hasOwn(TRANSLITERATION, char)) {
         result += TRANSLITERATION[char];
       } else if (/[a-z0-9]/.test(char)) {
         result += char;
@@ -141,30 +147,31 @@
     return `id-${codepoints || 'empty'}`;
   }
 
+  function knownIdFor(knownIds, value) {
+    const normalized = normalizeSpaces(value);
+    return hasOwn(knownIds, normalized) ? knownIds[normalized] : null;
+  }
+
   function categoryIdFor(name) {
     const normalized = normalizeSpaces(name);
-    if (Object.prototype.hasOwnProperty.call(KNOWN_CATEGORY_IDS, normalized)) {
-      return KNOWN_CATEGORY_IDS[normalized];
-    }
+    const known = knownIdFor(KNOWN_CATEGORY_IDS, normalized);
+    if (known !== null) return known;
     if (nameKey(normalized) === 'добавки') return 'addons';
     return slugify(normalized);
   }
 
   function itemIdFor(name, categoryId) {
     const normalized = normalizeSpaces(name);
-    if (Object.prototype.hasOwnProperty.call(KNOWN_ITEM_IDS, normalized)) {
-      return KNOWN_ITEM_IDS[normalized];
-    }
+    const known = knownIdFor(KNOWN_ITEM_IDS, normalized);
+    if (known !== null) return known;
     const slug = slugify(normalized);
     return categoryId === 'addons' ? `addon-${slug}` : slug;
   }
 
   function variantIdFor(label) {
     const normalized = normalizeSpaces(label);
-    if (Object.prototype.hasOwnProperty.call(KNOWN_VARIANT_IDS, normalized)) {
-      return KNOWN_VARIANT_IDS[normalized];
-    }
-    return slugify(normalized);
+    const known = knownIdFor(KNOWN_VARIANT_IDS, normalized);
+    return known !== null ? known : slugify(normalized);
   }
 
   function parsePrice(raw) {
@@ -198,40 +205,188 @@
     return { text: match[1], baseLine: newlines + 1 };
   }
 
-  function parseDataUnsafe(input, options) {
-    const settings = options || {};
-    const requireContacts = settings.requireContacts !== false;
-    const errors = [];
+  function parseYesNo(value, line, { label, yesHint, noHint, addError }) {
+    const normalized = normalizeSpaces(value).toLowerCase();
+    if (normalized === 'да') return true;
+    if (normalized === 'нет') return false;
+    addError(
+      line,
+      `Неверное значение поля «${label}»: «${String(value).trim()}»`,
+      `Напишите «${label}: да», ${yesHint}, или «${label}: нет», ${noHint}.`,
+    );
+    return null;
+  }
 
-    function addError(line, message, hint) {
-      errors.push({ line, message, hint });
-    }
-
-    if (typeof input !== 'string') {
-      return {
-        data: null,
-        errors: [
-          {
-            line: 1,
-            message: 'Не удалось прочитать Файл данных',
-            hint: 'Убедитесь, что файл сохранён в UTF-8 и служебные строки не удалены.',
-          },
-        ],
+  const ITEM_FIELD_HANDLERS = Object.freeze({
+    'описание': ({ item, value }) => {
+      item.description = String(value).trim();
+    },
+    'фото': ({ item, value, line, addError }) => {
+      item.photoSpecified = true;
+      const filename = String(value).trim();
+      item.photoError = false;
+      if (!filename) {
+        item.image = null;
+        item.photoError = true;
+        addError(
+          line,
+          'Не указано имя файла фото',
+          `Напишите имя файла из внутреннего реестра (${Object.keys(IMAGE_REGISTRY).join(', ')}) или обратитесь к разработчику.`,
+        );
+        return;
+      }
+      const registered = IMAGE_REGISTRY[filename];
+      if (!registered) {
+        item.image = null;
+        item.photoError = true;
+        addError(
+          line,
+          `Неизвестное фото «${filename}»`,
+          `Используйте имя файла из внутреннего реестра (${Object.keys(IMAGE_REGISTRY).join(', ')}); чтобы добавить новое фото, обратитесь к разработчику.`,
+        );
+        return;
+      }
+      item.image = {
+        src: registered.src,
+        width: registered.width,
+        height: registered.height,
+        alt: registered.alt,
       };
+    },
+    'хит': ({ item, value, line, addError }) => {
+      const isHit = parseYesNo(value, line, {
+        label: 'Хит',
+        yesHint: 'чтобы показать позицию в Хитах меню',
+        noHint: 'чтобы скрыть её из Хитов меню',
+        addError,
+      });
+      if (isHit === null) return;
+      item.isHit = isHit;
+      item.hitLine = isHit ? line : null;
+    },
+    'скрыто': ({ item, value, line, addError }) => {
+      const hidden = parseYesNo(value, line, {
+        label: 'Скрыто',
+        yesHint: 'чтобы временно скрыть позицию',
+        noHint: 'чтобы вернуть её в меню',
+        addError,
+      });
+      if (hidden === null) return;
+      item.hidden = hidden;
+    },
+  });
+
+  function handleContactLine(trimmed, line, entries, addError) {
+    const colonIndex = trimmed.indexOf(':');
+    if (colonIndex === -1) {
+      addError(
+        line,
+        `Не удалось разобрать строку «${trimmed}»`,
+        'В разделе контактов каждая строка должна иметь вид «Поле: значение».',
+      );
+      return;
+    }
+    const rawKey = normalizeSpaces(trimmed.slice(0, colonIndex));
+    const value = trimmed.slice(colonIndex + 1).trim();
+    const field = CONTACT_FIELDS_BY_NAME.get(rawKey.toLowerCase());
+    if (!field) {
+      addError(
+        line,
+        `Неизвестное поле «${rawKey}» в разделе контактов`,
+        `Допустимые поля: ${CONTACT_FIELD_LIST}.`,
+      );
+      return;
+    }
+    if (entries.has(field.key)) {
+      addError(
+        line,
+        `Поле «${field.label}» уже указано в разделе контактов`,
+        `Оставьте в разделе контактов только одну строку «${field.label}: ...».`,
+      );
+      return;
+    }
+    entries.set(field.key, { value, line });
+  }
+
+  function parseContactsConfig({ contactsSeen, contactsLine, entries, addError }) {
+    if (!contactsSeen) {
+      addError(
+        1,
+        'Не найден раздел «=== КОНТАКТЫ ===»',
+        'Добавьте раздел контактов с обязательными полями: Название, Телефон, Адрес, Часы.',
+      );
+      return null;
     }
 
-    const unwrapped = unwrapInput(input);
-    const lines = unwrapped.text.replace(/\r\n?/g, '\n').split('\n');
-    const baseLine = unwrapped.baseLine;
+    CONTACT_FIELDS.filter((field) => field.required).forEach(({ key, label }) => {
+      const entry = entries.get(key);
+      if (!entry) {
+        addError(
+          contactsLine,
+          `Не заполнено обязательное поле «${label}» в разделе контактов`,
+          `Добавьте строку «${label}: ...» в раздел «=== КОНТАКТЫ ===».`,
+        );
+      } else if (!normalizeSpaces(entry.value)) {
+        addError(
+          entry.line,
+          `Не заполнено обязательное поле «${label}»`,
+          `Впишите значение после двоеточия в строке «${label}: ...».`,
+        );
+      }
+    });
 
-    let section = null;
-    let menuSeen = false;
-    let menuLine = 1;
-    let contactsSeen = false;
-    let contactsLine = 1;
-    let hasAddonsSection = false;
-    const contactsRaw = new Map();
+    const rawValue = (field) => {
+      const entry = entries.get(field);
+      return entry ? String(entry.value).trim() : '';
+    };
+    const whatsappRaw = rawValue('whatsapp');
+    const whatsappDigits = whatsappRaw.replace(/\D/g, '');
+    if (whatsappRaw && !whatsappDigits) {
+      const entry = entries.get('whatsapp');
+      addError(
+        entry ? entry.line : contactsLine,
+        'В номере WhatsApp нет цифр',
+        'Впишите номер, например: +7 989 143-37-75, или оставьте поле пустым.',
+      );
+    }
 
+    return {
+      name: rawValue('name'),
+      phone: rawValue('phone'),
+      whatsapp: whatsappDigits ? `+${whatsappDigits}` : '',
+      telegramUsername: rawValue('telegramUsername').replace(/^@+/, '').trim(),
+      maxProfileUrl: rawValue('maxProfileUrl'),
+      address: rawValue('address'),
+      hours: rawValue('hours'),
+    };
+  }
+
+  function buildMenuData(categories, itemBuilders) {
+    const visibleItemBuilders = itemBuilders.filter((builder) => !builder.hidden);
+    return {
+      categories,
+      hits: visibleItemBuilders
+        .filter((builder) => builder.isHit)
+        .map((builder) => builder.id),
+      items: visibleItemBuilders.map((builder) => {
+        const item = {
+          id: builder.id,
+          category: builder.categoryId,
+          name: builder.name,
+        };
+        if (builder.description) item.description = builder.description;
+        if (builder.image) item.image = { ...builder.image };
+        item.variants = builder.variants.map((variant) => ({
+          id: variant.id,
+          label: variant.label,
+          price: variant.price,
+        }));
+        return item;
+      }),
+    };
+  }
+
+  function createMenuParser(addError) {
     const knownItemNameKeys = new Set(Object.keys(KNOWN_ITEM_IDS).map(nameKey));
     const knownVariantLabelKeys = new Set(Object.keys(KNOWN_VARIANT_IDS).map(nameKey));
 
@@ -244,6 +399,7 @@
 
     let currentCategory = null;
     let currentItem = null;
+    let hasAddonsSection = false;
 
     function finalizeItem() {
       if (!currentItem) return;
@@ -283,6 +439,7 @@
         line,
         headerIndent: indent,
         multiVariant,
+        hasIndentedVariant: false,
         variants: [],
         variantIds: new Set(),
         description: '',
@@ -366,153 +523,57 @@
         );
         return;
       }
-      const item = currentItem;
-
-      if (fieldName === 'описание') {
-        item.description = String(value).trim();
-        return;
-      }
-
-      if (fieldName === 'фото') {
-        item.photoSpecified = true;
-        const filename = String(value).trim();
-        item.photoError = false;
-        if (!filename) {
-          item.image = null;
-          item.photoError = true;
-          addError(
-            line,
-            'Не указано имя файла фото',
-            `Напишите имя файла из внутреннего реестра (${Object.keys(IMAGE_REGISTRY).join(', ')}) или обратитесь к разработчику.`,
-          );
-          return;
-        }
-        const registered = IMAGE_REGISTRY[filename];
-        if (!registered) {
-          item.image = null;
-          item.photoError = true;
-          addError(
-            line,
-            `Неизвестное фото «${filename}»`,
-            `Используйте имя файла из внутреннего реестра (${Object.keys(IMAGE_REGISTRY).join(', ')}); чтобы добавить новое фото, обратитесь к разработчику.`,
-          );
-          return;
-        }
-        item.image = {
-          src: registered.src,
-          width: registered.width,
-          height: registered.height,
-          alt: registered.alt,
-        };
-        return;
-      }
-
-      if (fieldName === 'хит') {
-        const normalized = normalizeSpaces(value).toLowerCase();
-        if (normalized === 'да') {
-          item.isHit = true;
-          item.hitLine = line;
-        } else if (normalized === 'нет') {
-          item.isHit = false;
-          item.hitLine = null;
-        } else {
-          addError(
-            line,
-            `Неверное значение поля «Хит»: «${String(value).trim()}»`,
-            'Напишите «Хит: да», чтобы показать позицию в Хитах меню, или «Хит: нет».',
-          );
-        }
-        return;
-      }
-
-      if (fieldName === 'скрыто') {
-        const normalized = normalizeSpaces(value).toLowerCase();
-        if (normalized === 'да') {
-          item.hidden = true;
-        } else if (normalized === 'нет') {
-          item.hidden = false;
-        } else {
-          addError(
-            line,
-            `Неверное значение поля «Скрыто»: «${String(value).trim()}»`,
-            'Напишите «Скрыто: да», чтобы временно скрыть позицию, или «Скрыто: нет», чтобы вернуть её в меню.',
-          );
-        }
-      }
+      ITEM_FIELD_HANDLERS[fieldName]({
+        item: currentItem,
+        value,
+        line,
+        addError,
+      });
     }
 
-    function handleContactsLine(trimmed, line) {
-      const colonIndex = trimmed.indexOf(':');
-      if (colonIndex === -1) {
+    function handleCategoryLine(trimmed, line) {
+      finalizeItem();
+      const heading = normalizeSpaces(trimmed.slice(1));
+      if (!heading) {
         addError(
           line,
-          `Не удалось разобрать строку «${trimmed}»`,
-          'В разделе контактов каждая строка должна иметь вид «Поле: значение».',
+          'Пустое название категории',
+          'Напишите название категории после знака «#», например: «# Шаурма».',
         );
+        currentCategory = null;
         return;
       }
-      const rawKey = normalizeSpaces(trimmed.slice(0, colonIndex));
-      const key = rawKey.toLowerCase();
-      const value = trimmed.slice(colonIndex + 1).trim();
-      const canonical = CONTACT_FIELDS[key];
-      if (!canonical) {
+      const key = nameKey(heading);
+      if (categoryNames.has(key)) {
         addError(
           line,
-          `Неизвестное поле «${rawKey}» в разделе контактов`,
-          'Допустимые поля: Название, Телефон, WhatsApp, Telegram, MAX, Адрес, Часы.',
+          `Категория «${heading}» уже указана в меню`,
+          'Удалите повторяющийся заголовок или переименуйте категорию.',
         );
+        currentCategory = null;
         return;
       }
-      if (contactsRaw.has(canonical)) {
+      const id = categoryIdFor(heading);
+      if (categoryIds.has(id)) {
         addError(
           line,
-          `Поле «${CONTACT_LABELS[canonical]}» уже указано в разделе контактов`,
-          `Оставьте в разделе контактов только одну строку «${CONTACT_LABELS[canonical]}: ...».`,
+          `Идентификатор категории «${id}» уже занят`,
+          `Переименуйте категорию «${heading}», чтобы её идентификатор не совпадал с «${categoryIds.get(id)}».`,
         );
+        currentCategory = null;
         return;
       }
-      contactsRaw.set(canonical, { value, line });
+      const category = { id, name: heading };
+      categories.push(category);
+      categoryIds.set(id, heading);
+      categoryNames.set(key, line);
+      if (key === 'добавки') hasAddonsSection = true;
+      currentCategory = category;
     }
 
-    function handleMenuLine(trimmed, line, indent, hadBlankBefore) {
+    function handleLine(trimmed, line, indent, hadBlankBefore) {
       if (trimmed.startsWith('#')) {
-        finalizeItem();
-        const heading = normalizeSpaces(trimmed.slice(1));
-        if (!heading) {
-          addError(
-            line,
-            'Пустое название категории',
-            'Напишите название категории после знака «#», например: «# Шаурма».',
-          );
-          currentCategory = null;
-          return;
-        }
-        const key = nameKey(heading);
-        if (categoryNames.has(key)) {
-          addError(
-            line,
-            `Категория «${heading}» уже указана в меню`,
-            'Удалите повторяющийся заголовок или переименуйте категорию.',
-          );
-          currentCategory = null;
-          return;
-        }
-        const id = categoryIdFor(heading);
-        if (categoryIds.has(id)) {
-          addError(
-            line,
-            `Идентификатор категории «${id}» уже занят`,
-            `Переименуйте категорию «${heading}», чтобы её идентификатор не совпадал с «${categoryIds.get(id)}».`,
-          );
-          currentCategory = null;
-          return;
-        }
-        const category = { id, name: heading };
-        categories.push(category);
-        categoryIds.set(id, heading);
-        categoryNames.set(key, line);
-        if (key === 'добавки') hasAddonsSection = true;
-        currentCategory = category;
+        handleCategoryLine(trimmed, line);
         return;
       }
 
@@ -543,12 +604,7 @@
       const key = normalizeSpaces(rawKey);
       const fieldName = key.toLowerCase();
 
-      if (
-        fieldName === 'описание' ||
-        fieldName === 'фото' ||
-        fieldName === 'хит' ||
-        fieldName === 'скрыто'
-      ) {
+      if (hasOwn(ITEM_FIELD_HANDLERS, fieldName)) {
         applyItemField(fieldName, rawValue, line);
         return;
       }
@@ -593,7 +649,7 @@
           isVariantLine = true;
         } else if (indent > currentItem.headerIndent) {
           isVariantLine = true;
-        } else if (!hadBlankBefore) {
+        } else if (!currentItem.hasIndentedVariant && !hadBlankBefore) {
           isVariantLine = true;
         }
       }
@@ -613,6 +669,7 @@
           line,
           `у варианта «${label}» позиции «${currentItem.name}»`,
         );
+        if (indent > currentItem.headerIndent) currentItem.hasIndentedVariant = true;
         addVariant(currentItem, {
           id: variantIdFor(label),
           label,
@@ -636,6 +693,59 @@
       addVariant(builder, { id: 'standard', label: '', price, line });
     }
 
+    function resetSection() {
+      finalizeItem();
+      currentCategory = null;
+    }
+
+    return {
+      handleLine,
+      finalizeItem,
+      resetSection,
+      hasAddonsSection: () => hasAddonsSection,
+      buildMenu: () => buildMenuData(categories, itemBuilders),
+    };
+  }
+
+  function buildCatalog(menu) {
+    const catalogModule = window.STAMBUL_CATALOG_MODULE;
+    return catalogModule && typeof catalogModule.create === 'function'
+      ? catalogModule.create(menu)
+      : null;
+  }
+
+  function parseDataUnsafe(input) {
+    const errors = [];
+
+    function addError(line, message, hint) {
+      errors.push({ line, message, hint });
+    }
+
+    if (typeof input !== 'string') {
+      return {
+        data: null,
+        errors: [
+          {
+            line: 1,
+            message: 'Не удалось прочитать Файл данных',
+            hint: 'Убедитесь, что файл сохранён в UTF-8 и служебные строки не удалены.',
+          },
+        ],
+      };
+    }
+
+    const unwrapped = unwrapInput(input);
+    const lines = unwrapped.text.replace(/\r\n?/g, '\n').split('\n');
+    const baseLine = unwrapped.baseLine;
+
+    let section = null;
+    let menuSeen = false;
+    let menuLine = 1;
+    let contactsSeen = false;
+    let contactsLine = 1;
+    const contactsRaw = new Map();
+    const menuParser = createMenuParser(addError);
+
     let sawBlankSinceLastContent = false;
 
     for (let index = 0; index < lines.length; index += 1) {
@@ -652,7 +762,7 @@
 
       const sectionMatch = /^===\s*(.+?)\s*===$/.exec(trimmed);
       if (sectionMatch) {
-        finalizeItem();
+        menuParser.resetSection();
         const sectionName = normalizeSpaces(sectionMatch[1]).toUpperCase();
         if (sectionName === 'МЕНЮ') {
           if (menuSeen) {
@@ -684,8 +794,6 @@
           );
           section = null;
         }
-        currentCategory = null;
-        currentItem = null;
         continue;
       }
 
@@ -699,13 +807,13 @@
       }
 
       if (section === 'contacts') {
-        handleContactsLine(trimmed, line);
+        handleContactLine(trimmed, line, contactsRaw, addError);
       } else {
-        handleMenuLine(trimmed, line, indentationOf(raw), hadBlankBefore);
+        menuParser.handleLine(trimmed, line, indentationOf(raw), hadBlankBefore);
       }
     }
 
-    finalizeItem();
+    menuParser.finalizeItem();
 
     if (!menuSeen) {
       addError(
@@ -713,7 +821,7 @@
         'Не найден раздел «=== МЕНЮ ===»',
         'Добавьте строку «=== МЕНЮ ===» и обязательный раздел «# Добавки».',
       );
-    } else if (!hasAddonsSection) {
+    } else if (!menuParser.hasAddonsSection()) {
       addError(
         menuLine,
         'В меню нет раздела «# Добавки»',
@@ -721,123 +829,44 @@
       );
     }
 
-    let config = null;
-    if (!contactsSeen) {
-      if (requireContacts) {
-        addError(
-          1,
-          'Не найден раздел «=== КОНТАКТЫ ===»',
-          'Добавьте раздел контактов с обязательными полями: Название, Телефон, Адрес, Часы.',
-        );
-      }
-    } else {
-      const requiredFields = [
-        ['name', 'Название'],
-        ['phone', 'Телефон'],
-        ['address', 'Адрес'],
-        ['hours', 'Часы'],
-      ];
-      requiredFields.forEach(([field, label]) => {
-        const entry = contactsRaw.get(field);
-        if (!entry) {
-          addError(
-            contactsLine,
-            `Не заполнено обязательное поле «${label}» в разделе контактов`,
-            `Добавьте строку «${label}: ...» в раздел «=== КОНТАКТЫ ===».`,
-          );
-        } else if (!normalizeSpaces(entry.value)) {
-          addError(
-            entry.line,
-            `Не заполнено обязательное поле «${label}»`,
-            `Впишите значение после двоеточия в строке «${label}: ...».`,
-          );
-        }
-      });
-
-      const rawValue = (field) => {
-        const entry = contactsRaw.get(field);
-        return entry ? String(entry.value).trim() : '';
-      };
-      const whatsappRaw = rawValue('whatsapp');
-      const whatsappDigits = whatsappRaw.replace(/\D/g, '');
-      if (whatsappRaw && !whatsappDigits) {
-        const entry = contactsRaw.get('whatsapp');
-        addError(
-          entry ? entry.line : contactsLine,
-          'В номере WhatsApp нет цифр',
-          'Впишите номер, например: +7 989 143-37-75, или оставьте поле пустым.',
-        );
-      }
-
-      config = {
-        name: rawValue('name'),
-        phone: rawValue('phone'),
-        whatsapp: whatsappDigits ? `+${whatsappDigits}` : '',
-        telegramUsername: rawValue('telegramUsername').replace(/^@+/, '').trim(),
-        maxProfileUrl: rawValue('maxProfileUrl'),
-        address: rawValue('address'),
-        hours: rawValue('hours'),
-      };
-    }
+    const config = parseContactsConfig({
+      contactsSeen,
+      contactsLine,
+      entries: contactsRaw,
+      addError,
+    });
 
     if (errors.length > 0) {
       errors.sort((first, second) => first.line - second.line);
       return { data: null, errors };
     }
 
-    const visibleItemBuilders = itemBuilders.filter((builder) => !builder.hidden);
-    const menu = {
-      categories,
-      hits: visibleItemBuilders
-        .filter((builder) => builder.isHit)
-        .map((builder) => builder.id),
-      items: visibleItemBuilders.map((builder) => {
-        const item = {
-          id: builder.id,
-          category: builder.categoryId,
-          name: builder.name,
-        };
-        if (builder.description) item.description = builder.description;
-        if (builder.image) item.image = { ...builder.image };
-        item.variants = builder.variants.map((variant) => ({
-          id: variant.id,
-          label: variant.label,
-          price: variant.price,
-        }));
-        return item;
-      }),
-    };
-
-    let catalog = null;
-    const catalogModule = window.STAMBUL_CATALOG_MODULE;
-    if (catalogModule && typeof catalogModule.create === 'function') {
-      catalog = catalogModule.create(menu);
-    }
-
-    return { data: { config, menu, catalog }, errors };
+    const menu = menuParser.buildMenu();
+    return { data: { config, menu, catalog: buildCatalog(menu) }, errors };
   }
 
-  function parseData(input, options) {
+  function normalizeError(error) {
+    return {
+      line: error && Number.isInteger(error.line) && error.line > 0 ? error.line : 1,
+      message:
+        error && typeof error.message === 'string' && error.message.trim()
+          ? error.message.trim()
+          : 'Ошибка в Файле данных',
+      hint:
+        error && typeof error.hint === 'string' && error.hint.trim()
+          ? error.hint.trim()
+          : 'Проверьте строку с ошибкой и сохраните файл в UTF-8. Если не получается исправить самостоятельно, обратитесь к разработчику.',
+    };
+  }
+
+  function parseData(input) {
     try {
-      const result = parseDataUnsafe(input, options);
+      const result = parseDataUnsafe(input);
       const errors = Array.isArray(result && result.errors)
-        ? result.errors.map((error) => ({
-            line:
-              error && Number.isInteger(error.line) && error.line > 0
-                ? error.line
-                : 1,
-            message:
-              error && typeof error.message === 'string' && error.message.trim()
-                ? error.message
-                : 'Ошибка в Файле данных',
-            hint:
-              error && typeof error.hint === 'string' && error.hint.trim()
-                ? error.hint
-                : 'Проверьте строку с ошибкой и сохраните файл в UTF-8. Если не получается исправить самостоятельно, обратитесь к разработчику.',
-          }))
+        ? result.errors.map(normalizeError)
         : [];
       const data = result && result.data && errors.length === 0 ? result.data : null;
-      return { data, errors };
+      return { data, errors, usable: Boolean(data && errors.length === 0) };
     } catch (error) {
       return {
         data: null,
@@ -848,12 +877,16 @@
             hint: 'Проверьте, что файл сохранён в UTF-8, служебные строки не удалены, а текст между ними не содержит лишних символов. Если не получается найти причину, обратитесь к разработчику.',
           },
         ],
+        usable: false,
       };
     }
   }
 
-  function applyDefaultData() {
-    window.STAMBUL_DATA_PARSER = Object.freeze({ parse: parseData });
+  function initFromWindowData() {
+    window.STAMBUL_DATA_PARSER = Object.freeze({
+      parse: parseData,
+      contactLabels: CONTACT_LABELS,
+    });
 
     const result = parseData(window.STAMBUL_DATA);
     window.STAMBUL_DATA_RESULT = result;
@@ -872,12 +905,8 @@
       items: [],
     };
     window.STAMBUL_MENU = emptyMenu;
-    const catalogModule = window.STAMBUL_CATALOG_MODULE;
-    window.STAMBUL_CATALOG =
-      catalogModule && typeof catalogModule.create === 'function'
-        ? catalogModule.create(emptyMenu)
-        : null;
+    window.STAMBUL_CATALOG = buildCatalog(emptyMenu);
   }
 
-  applyDefaultData();
+  initFromWindowData();
 })();

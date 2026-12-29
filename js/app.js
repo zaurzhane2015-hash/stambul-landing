@@ -4,34 +4,9 @@
   const dataResult = window.STAMBUL_DATA_RESULT;
   const dataErrors =
     dataResult && Array.isArray(dataResult.errors) ? dataResult.errors : [];
-  const hasUsableData = Boolean(
-    dataResult && dataResult.data && dataErrors.length === 0,
-  );
-  const config = hasUsableData ? dataResult.data.config || {} : {};
-  const catalog = hasUsableData
-    ? dataResult.data.catalog || window.STAMBUL_CATALOG || null
-    : null;
-
-  const FALLBACK_DATA_ERRORS = [
-    {
-      line: 1,
-      message: 'Не удалось прочитать Файл данных',
-      hint: 'Убедитесь, что файл js/data.js не повреждён и сохранён в UTF-8. Если не получается исправить самостоятельно, обратитесь к разработчику.',
-    },
-  ];
-
-  function normalizeDisplayError(error) {
-    const line = error && Number.isInteger(error.line) && error.line > 0 ? error.line : 1;
-    const message =
-      error && typeof error.message === 'string' && error.message.trim()
-        ? error.message.trim()
-        : 'Ошибка в Файле данных';
-    const hint =
-      error && typeof error.hint === 'string' && error.hint.trim()
-        ? error.hint.trim()
-        : 'Проверьте строку с ошибкой в файле js/data.js и обновите страницу. Если сомневаетесь, обратитесь к разработчику.';
-    return { line, message, hint };
-  }
+  const hasUsableData = Boolean(dataResult && dataResult.usable);
+  const config = hasUsableData ? window.STAMBUL_CONFIG || {} : {};
+  const catalog = hasUsableData ? window.STAMBUL_CATALOG || null : null;
 
   function appendCode(parent, text) {
     const code = document.createElement('code');
@@ -46,7 +21,7 @@
     if (!main) return;
     main.classList.remove('privacy-page');
 
-    const list = Array.isArray(errors) && errors.length ? errors : FALLBACK_DATA_ERRORS;
+    const list = Array.isArray(errors) ? errors : [];
 
     const section = document.createElement('section');
     section.className = 'data-error';
@@ -82,9 +57,7 @@
     listElement.className = 'data-error__list';
     listElement.dataset.dataErrorList = '';
 
-    list.forEach((rawError) => {
-      const error = normalizeDisplayError(rawError);
-
+    list.forEach((error) => {
       const item = document.createElement('li');
       item.className = 'data-error__item';
       item.dataset.errorLine = String(error.line);

@@ -12,15 +12,10 @@ const {
   openPage,
   readDataSource,
   routeDataScript,
+  lineNumberContaining,
 } = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
-
-function lineNumberContaining(source, needle) {
-  const index = source.split('\n').findIndex((line) => line.includes(needle));
-  if (index === -1) throw new Error(`В Файле данных нет строки с «${needle}»`);
-  return index + 1;
-}
 
 function createBrokenDataScript() {
   const source = readDataSource();
