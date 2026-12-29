@@ -24,6 +24,61 @@ function loadBrowserGlobal(file, globalName) {
   return loadBrowserScripts([file])[globalName];
 }
 
+const DATA_FILE = path.join(__dirname, '..', 'js', 'data.js');
+const CONTACT_LABELS = Object.freeze({
+  name: 'Название',
+  phone: 'Телефон',
+  whatsapp: 'WhatsApp',
+  telegramUsername: 'Telegram',
+  maxProfileUrl: 'MAX',
+  address: 'Адрес',
+  hours: 'Часы',
+});
+
+function readDataSource() {
+  return fs.readFileSync(DATA_FILE, 'utf8');
+}
+
+/**
+ * Подменяет строки раздела контактов в исходном js/data.js, сохраняя
+ * остальные разделы и служебную обёртку как есть.
+ */
+function dataScriptWithContacts(overrides = {}) {
+  let source = readDataSource();
+  for (const [key, value] of Object.entries(overrides)) {
+    const label = CONTACT_LABELS[key];
+    if (!label) throw new Error(`Неизвестное поле контактов: ${key}`);
+    const pattern = new RegExp(`^${label}:.*$`, 'm');
+    if (!pattern.test(source)) {
+      throw new Error(`В Файле данных нет строки «${label}:»`);
+    }
+    source = source.replace(pattern, () => `${label}: ${value == null ? '' : value}`);
+  }
+  return source;
+}
+
+async function routeDataFile(target, overrides = {}) {
+  await target.route('**/js/data.js', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/javascript; charset=utf-8',
+      body: dataScriptWithContacts(overrides),
+    }),
+  );
+}
+
+function loadStoreData() {
+  const browser = loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']);
+  const result = browser.STAMBUL_DATA_RESULT;
+  return {
+    browser,
+    result,
+    config: result && result.data ? result.data.config : null,
+    menu: browser.STAMBUL_MENU,
+    catalog: browser.STAMBUL_CATALOG,
+  };
+}
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -335,6 +390,9 @@ module.exports = {
   formatPrice,
   loadBrowserScripts,
   loadBrowserGlobal,
+  loadStoreData,
+  dataScriptWithContacts,
+  routeDataFile,
   escapeRegExp,
   headerCart,
   cartDialog,

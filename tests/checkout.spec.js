@@ -1,12 +1,10 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
 const { test, expect } = require('@playwright/test');
 const {
   formatPrice,
-  loadBrowserGlobal,
-  loadBrowserScripts,
+  loadStoreData,
+  routeDataFile,
   escapeRegExp,
   headerCart,
   cartDialog,
@@ -18,9 +16,7 @@ const {
   expectVisibleFocus,
 } = require('./helpers');
 
-const CONFIG = loadBrowserGlobal('js/config.js', 'STAMBUL_CONFIG');
-const MENU = loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']).STAMBUL_MENU;
-const CONFIG_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'config.js'), 'utf8');
+const { config: CONFIG, menu: MENU } = loadStoreData();
 const WHATSAPP_NUMBER = String(CONFIG.whatsapp || '').replace(/\D/g, '');
 const TELEGRAM_USERNAME = String(CONFIG.telegramUsername || '')
   .trim()
@@ -135,17 +131,8 @@ async function blockClipboard(page) {
   });
 }
 
-async function overrideConfig(context, overrides) {
-  const patch = Object.entries(overrides)
-    .map(([key, value]) => `window.STAMBUL_CONFIG[${JSON.stringify(key)}] = ${JSON.stringify(value)};`)
-    .join('\n');
-  await context.route('**/js/config.js', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'text/javascript; charset=utf-8',
-      body: `${CONFIG_SOURCE}\n${patch}`,
-    }),
-  );
+async function overrideContacts(context, overrides) {
+  await routeDataFile(context, overrides);
 }
 
 async function fillOrderForm(dialog, { delivery = false, comment = '' } = {}) {
@@ -226,6 +213,23 @@ const CHANNEL_MATRIX = [
     visible: ['Отправить в Telegram', 'Отправить в MAX', 'Скопировать заказ'],
     primary: 'Отправить в Telegram',
   },
+  {
+    name: 'Telegram + WhatsApp с пустым профилем MAX',
+    config: { maxProfileUrl: '' },
+    visible: [
+      'Отправить в Telegram',
+      'Отправить в MAX',
+      'Отправить в WhatsApp',
+      'Скопировать заказ',
+    ],
+    primary: 'Отправить в Telegram',
+  },
+  {
+    name: 'только MAX с пустым профилем MAX',
+    config: { telegramUsername: '', whatsapp: '', maxProfileUrl: '' },
+    visible: ['Отправить в MAX', 'Скопировать заказ'],
+    primary: 'Отправить в MAX',
+  },
 ];
 
 async function visibleActionButtons(dialog) {
@@ -245,7 +249,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
       context,
     }) => {
       if (Object.keys(matrixCase.config).length) {
-        await overrideConfig(context, matrixCase.config);
+        await overrideContacts(context, matrixCase.config);
       }
       const issues = await openHome(page);
       const dialog = await openCartWithExampleOrder(page);
@@ -289,7 +293,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
   });
 
   test('без Telegram главная кнопка и Enter отправляют Заказ в MAX', async ({ page, context }) => {
-    await overrideConfig(context, { telegramUsername: '', maxProfileUrl: '' });
+    await overrideContacts(context, { telegramUsername: '', maxProfileUrl: '' });
     await stubMax(context);
     const popups = countPopups(context);
     const issues = await openHome(page);
@@ -325,7 +329,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideConfig(context, { maxProfileUrl: '' });
+    await overrideContacts(context, { maxProfileUrl: '' });
     await stubMax(context);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
@@ -359,7 +363,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideConfig(context, { maxProfileUrl: '' });
+    await overrideContacts(context, { maxProfileUrl: '' });
     await stubMax(context);
     const issues = await openHome(page);
     await hitAddButton(page, GYRO.name).click();
@@ -408,7 +412,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const issues = await openHome(page);
@@ -441,7 +445,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
     await blockClipboard(page);
     const issues = await openHome(page);
@@ -485,7 +489,7 @@ test.describe('Каналы Заказа и главная кнопка', () => 
     page,
     context,
   }) => {
-    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubMax(context);
     await stubTelegram(context);
     await stubWhatsApp(context);
@@ -961,13 +965,18 @@ test.describe('Telegram, копирование и запасные сценар
     expect(issues.failedRequests).toEqual([]);
   });
 
-  test('username Telegram подставляется из конфигурации на лету; при самовывозе текст без адреса и комментария', async ({
+  test('Telegram и WhatsApp из Файла данных нормализуются (@ и +/пробелы); при самовывозе текст без адреса и комментария', async ({
     page,
     context,
   }) => {
     const customUsername = 'stambul_demo';
-    await overrideConfig(context, { telegramUsername: customUsername });
+    const customWhatsApp = '+7 (900) 000-00-00';
+    await overrideContacts(context, {
+      telegramUsername: `@${customUsername}`,
+      whatsapp: customWhatsApp,
+    });
     await stubTelegram(context);
+    await stubWhatsApp(context);
     const issues = await openHome(page);
     const dialog = await openCartWithExampleOrder(page);
     await fillOrderForm(dialog);
@@ -983,6 +992,15 @@ test.describe('Telegram, копирование и запасные сценар
     expect(new URL(popup.url()).searchParams.get('text')).toBe(expected);
     await popup.close();
 
+    const whatsappPopup = await submitAndCapturePopup(
+      page,
+      dialog.getByRole('button', { name: 'Отправить в WhatsApp' }),
+    );
+    expect(whatsappPopup.url()).toBe(
+      `https://wa.me/79000000000?text=${encodeURIComponent(expected)}`,
+    );
+    await whatsappPopup.close();
+
     expect(issues.consoleErrors).toEqual([]);
     expect(issues.failedRequests).toEqual([]);
   });
@@ -991,7 +1009,7 @@ test.describe('Telegram, копирование и запасные сценар
     page,
     context,
   }) => {
-    await overrideConfig(context, { maxProfileUrl: MAX_PROFILE_URL });
+    await overrideContacts(context, { maxProfileUrl: MAX_PROFILE_URL });
     await stubTelegram(context);
     await stubWhatsApp(context);
     await stubMax(context);
