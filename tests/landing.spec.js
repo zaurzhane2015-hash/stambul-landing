@@ -527,7 +527,7 @@ test.describe('Конфигурация заведения', () => {
     const configSource = fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8');
 
     expect(configSource).toMatch(/telegramUsername\s*:\s*['"]chronos1231['"]/);
-    expect(configSource).toMatch(/whatsapp\s*:\s*['"]89891433775['"]/);
+    expect(configSource).toMatch(/whatsapp\s*:\s*['"]\+?79891433775['"]/);
     expect(configSource).toMatch(/maxProfileUrl\s*:\s*['"]https:\/\/max\.ru\/u\/[A-Za-z0-9_-]+['"]/);
     expect(configSource).toMatch(
       /\/\/[^\n]*[А-Яа-яЁё][^\n]*\n\s*maxProfileUrl\s*:/,

@@ -6,6 +6,7 @@ const { test, expect } = require('@playwright/test');
 const {
   formatPrice,
   loadBrowserGlobal,
+  loadBrowserScripts,
   escapeRegExp,
   headerCart,
   cartDialog,
@@ -18,7 +19,7 @@ const {
 } = require('./helpers');
 
 const CONFIG = loadBrowserGlobal('js/config.js', 'STAMBUL_CONFIG');
-const MENU = loadBrowserGlobal('js/menu.js', 'STAMBUL_MENU');
+const MENU = loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']).STAMBUL_MENU;
 const CONFIG_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'config.js'), 'utf8');
 const WHATSAPP_NUMBER = String(CONFIG.whatsapp || '').replace(/\D/g, '');
 const TELEGRAM_USERNAME = String(CONFIG.telegramUsername || '')

@@ -278,6 +278,13 @@ test.describe('Каталог меню', () => {
     expect(ALL_ITEMS.length).toBe(26);
     await openHome(page);
 
+    const dataResult = await page.evaluate(() => ({
+      errors: window.STAMBUL_DATA_RESULT ? window.STAMBUL_DATA_RESULT.errors : null,
+      loadedFromDataFile: Boolean(window.STAMBUL_DATA_RESULT && window.STAMBUL_DATA_RESULT.data),
+    }));
+    expect(dataResult.errors, 'Файл данных должен разбираться без ошибок').toEqual([]);
+    expect(dataResult.loadedFromDataFile, 'меню должно загружаться из Файла данных').toBe(true);
+
     const catalog = await page.evaluate(() => window.STAMBUL_MENU);
     expect(catalog, 'каталог меню должен быть доступен как window.STAMBUL_MENU').toBeTruthy();
 

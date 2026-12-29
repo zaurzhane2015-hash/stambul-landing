@@ -1,10 +1,11 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { loadBrowserGlobal, NBSP } = require('./helpers');
+const { loadBrowserScripts, NBSP } = require('./helpers');
 
-const catalog = loadBrowserGlobal('js/menu.js', 'STAMBUL_CATALOG');
-const rawMenu = loadBrowserGlobal('js/menu.js', 'STAMBUL_MENU');
+const browser = loadBrowserScripts(['js/data.js', 'js/catalog.js', 'js/data-parser.js']);
+const catalog = browser.STAMBUL_CATALOG;
+const rawMenu = browser.STAMBUL_MENU;
 
 test.describe('Каталог меню', () => {
   test('отдаёт категории в порядке меню', () => {
