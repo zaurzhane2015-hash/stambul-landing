@@ -198,7 +198,7 @@
     return { text: match[1], baseLine: newlines + 1 };
   }
 
-  function parseData(input, options) {
+  function parseDataUnsafe(input, options) {
     const settings = options || {};
     const requireContacts = settings.requireContacts !== false;
     const errors = [];
@@ -262,13 +262,13 @@
           addError(
             item.hitLine || item.line,
             `Позиция «${item.name}» отмечена как хит, но у неё нет фото`,
-            `Добавьте строку «Фото: имя-файла» из внутреннего реестра или обратитесь к разработчику, чтобы добавить фото для «${item.name}».`,
+            `Отметьте хитом только позицию с известным фото из строки «Фото:». Чтобы добавить фото для «${item.name}», обратитесь к разработчику.`,
           );
         } else if (!item.photoError) {
           addError(
             item.hitLine || item.line,
             `Позиция «${item.name}» отмечена как хит, но её фото не найдено`,
-            'Укажите строку «Фото: имя-файла» из внутреннего реестра или обратитесь к разработчику, чтобы добавить фото.',
+            'Отметьте хитом только позицию с известным фото из строки «Фото:» или обратитесь к разработчику, чтобы добавить фото.',
           );
         }
       }
@@ -540,6 +540,25 @@
         return;
       }
 
+      if (
+        currentItem &&
+        !currentItem.multiVariant &&
+        indent > currentItem.headerIndent &&
+        !hadBlankBefore
+      ) {
+        const keyLookup = nameKey(key);
+        const isKnownNextItem =
+          knownItemNameKeys.has(keyLookup) && keyLookup !== nameKey(currentItem.name);
+        if (!isKnownNextItem) {
+          addError(
+            line,
+            `Неизвестное поле «${key || 'без названия'}» у позиции «${currentItem.name}»`,
+            'У позиции с одной ценой можно указать только «Описание:», «Фото:» и «Хит:». Для вариантов напишите название позиции без цены и вложенные строки «Подпись: цена».',
+          );
+          return;
+        }
+      }
+
       let isVariantLine = false;
       if (currentItem && currentItem.multiVariant) {
         const keyLookup = nameKey(key);
@@ -739,7 +758,10 @@
       };
     }
 
-    if (errors.length > 0) return { data: null, errors };
+    if (errors.length > 0) {
+      errors.sort((first, second) => first.line - second.line);
+      return { data: null, errors };
+    }
 
     const menu = {
       categories,
@@ -770,9 +792,43 @@
     return { data: { config, menu, catalog }, errors };
   }
 
+  function parseData(input, options) {
+    try {
+      const result = parseDataUnsafe(input, options);
+      const errors = Array.isArray(result && result.errors)
+        ? result.errors.map((error) => ({
+            line:
+              error && Number.isInteger(error.line) && error.line > 0
+                ? error.line
+                : 1,
+            message:
+              error && typeof error.message === 'string' && error.message.trim()
+                ? error.message
+                : 'Ошибка в Файле данных',
+            hint:
+              error && typeof error.hint === 'string' && error.hint.trim()
+                ? error.hint
+                : 'Проверьте строку с ошибкой и сохраните файл в UTF-8. Если не получается исправить самостоятельно, обратитесь к разработчику.',
+          }))
+        : [];
+      const data = result && result.data && errors.length === 0 ? result.data : null;
+      return { data, errors };
+    } catch (error) {
+      return {
+        data: null,
+        errors: [
+          {
+            line: 1,
+            message: 'Не удалось разобрать Файл данных',
+            hint: 'Проверьте, что файл сохранён в UTF-8, служебные строки не удалены, а текст между ними не содержит лишних символов. Если не получается найти причину, обратитесь к разработчику.',
+          },
+        ],
+      };
+    }
+  }
+
   function applyDefaultData() {
     window.STAMBUL_DATA_PARSER = Object.freeze({ parse: parseData });
-    if (typeof window.STAMBUL_DATA !== 'string') return;
 
     const result = parseData(window.STAMBUL_DATA);
     window.STAMBUL_DATA_RESULT = result;
